@@ -12,7 +12,7 @@ latency patch from [1010Bluebox-patching-dev](https://github.com/sydilaxe/1010Bl
   is taken over.
 
 Split cue is built as the **routing** add-on (`addons/routing.json`, 0.2.1; it shows **1.5.3r**, release
-1.70). On MAIN → B set **CUE Mode** to Mono; on the MIXER sends page press **CUE** twice for each track's
+1.71). On MAIN → B set **CUE Mode** to Mono; on the MIXER sends page press **CUE** twice for each track's
 **CUE2** (CUE B). Both save with the project. 0.2.0 was tried on a bluebox (the audio works); 0.2.1 fixes the faders and is untested. Build it from the official file:
 
     python3 patch_bluebox.py BLUEBOX.BIN --addon routing --output routing/BLUEBOX.BIN

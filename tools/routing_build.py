@@ -28,7 +28,7 @@ M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_
 M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
 VERSION = "0.2.1"
-BCD = "1.70"
+BCD = "1.71"
 ID_CUEB, ID_CUE_MODE = 0x1D9, 0x1DA
 ROWS = 0x0814AE70           # MAIN's settings rows (u16 ids, zero-terminated)
 SENDS = 0x0814B7E8          # the MIXER sends page's index -> setting id table
@@ -158,8 +158,8 @@ def addon(m7, m4, built_with):
          "asm_old": "bhs.w #0x812ddfc", "asm_new": "bhs.w #%#x" % s4["rt_fader_hook"],
          "what": "A MIXER fader's styling, for setting ids the page doesn't style (0x174 and up): CUE B's "
                  "faders get CUE's colour, then the function returns as before."},
-        {"group": "Version", "address": "0x0807623c", "old": "6001", "new": "7001",
-         "what": "Device release (bcdDevice) 1.60 -> 1.70: the routing build. Removing the add-on gives 1.60 back."},
+        {"group": "Version", "address": "0x0807623c", "old": "6001", "new": "7101",
+         "what": "Device release (bcdDevice) 1.60 -> 1.71: routing 0.2.1 (0.2.0 was 1.70). Removing the add-on gives 1.60 back."},
         {"group": "Version", "address": "0x080dff00", "old": "312e352e33750000", "new": "312e352e33720000",
          "what": "The version the screens show, the patch's \"1.5.3u\", becomes \"1.5.3r\"."},
     ]
