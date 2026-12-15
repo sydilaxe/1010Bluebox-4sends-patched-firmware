@@ -22,13 +22,21 @@ jobs:
           node-version: "22"
       - name: Install capstone, unicorn and keystone
         run: pip install -r requirements-dev.txt
-      - name: The routing add-on matches src/rt_m7.c
-        run: |
-          sudo apt-get install -y -q gcc-arm-none-eabi
-          python3 tools/routing_build.py --check
       - name: Python tests (tables, encodings, emulated routines, patcher, bbstat)
         run: python3 -m unittest discover -s tests -v
       - name: The browser patcher's logic
         run: node tests/test_browser.cjs
       - name: patcher.html matches patches.json
         run: python3 tools/build_html.py --check
+
+  routing:
+    name: The routing add-on matches src/rt_m7.c
+    # Ubuntu 24.04's gcc-arm-none-eabi (13.2.1) is the compiler addons/routing.json is built with;
+    # another version can produce different bytes.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the compiler
+        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-arm-none-eabi
+      - name: Rebuild and compare
+        run: python3 tools/routing_build.py --check
