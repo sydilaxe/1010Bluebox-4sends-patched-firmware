@@ -10,7 +10,7 @@
  * needed there.
  *
  * On the MIXER sends page, in CUE Mode Mono, pressing CUE while CUE is shown switches the faders to
- * CUE B (the button reads "CUE B"); pressing it again goes back to CUE. The page keeps CUE B as its
+ * CUE B (the button reads "CUE2"); pressing it again goes back to CUE. The page keeps CUE B as its
  * sends index 6, which the sends table (0x0814b7e8) maps to 0x1d9.
  *
  * Firmware routines are called at their addresses; docs/routing.md lists them. No state of its own:
@@ -48,7 +48,7 @@ static const char *const cue_modes[] = {"Stereo", "Mono"};
 void rt_defs(void *table, unsigned id, unsigned type, const char *label, int min, int max, const char *key)
 {
     def_value(table, id, type, label, min, max, key);
-    def_value(table, ID_CUEB, TYPE_SEND, "CUE B:", 0, 1000, "aux1bsend");
+    def_value(table, ID_CUEB, TYPE_SEND, "CUE2:", 0, 1000, "aux1bsend");
     def_list(table, ID_CUE_MODE, "CUE Mode:", cue_modes, 2, "cuemode");
 }
 
@@ -78,7 +78,7 @@ static void cue_button(uint8_t *page, int cueb)
 {
     uint8_t *b = page + PAGE_BUTTONS + SEND_CUE * BUTTON_SIZE;
     for (unsigned row = 1; row < 3; row++)        /* rows 1 and 2 are the sends */
-        button_label(b + row * ROW_SIZE, cueb ? "CUE B" : "CUE");
+        button_label(b + row * ROW_SIZE, cueb ? "CUE2" : "CUE");
     if (cueb)
         for (unsigned row = 0; row < 3; row++)    /* as the page lights a selection: all three rows */
             button_lit(b + row * ROW_SIZE, 1);

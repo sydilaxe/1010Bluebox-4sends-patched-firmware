@@ -27,7 +27,7 @@ COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", 
 M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_hook"])
 M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 BCD = "1.70"
 ID_CUEB, ID_CUE_MODE = 0x1D9, 0x1DA
 ROWS = 0x0814AE70           # MAIN's settings rows (u16 ids, zero-terminated)
@@ -112,6 +112,12 @@ def addon(m7, m4, built_with):
          "new": h(struct.pack("<I", s["rt_out"] | 1)),
          "what": "Output node's vtable, process: rt_out notes where the node is (for the phones level and the "
                  "Phones Src flag), then runs the official 0x0804e21c."},
+        {"group": "Split cue", "address": "0x0804f9a6", "old": "d4ed0c0a",
+         "new": h(bl(0x0804F9A6, s["rt_level_hook"])),
+         "asm_old": "vldr s1, [r4, #0x30]", "asm_new": "bl #%#x" % s["rt_level_hook"],
+         "what": "Channel strip, the level it reports to the screens for the send the MIXER page shows: "
+                 "for CUE B the track's CUE B value (the stock default, +0x30, otherwise), so CUE B's "
+                 "faders show their level."},
         {"group": "Split cue screens", "address": "%#010x" % M4[1], "old": "00" * len(code4), "new": h(code4),
          "symbols": {k: "%#010x" % v for k, v in sorted(s4.items(), key=lambda kv: kv[1])},
          "what": "The routing code for the screens (src/rt_m4.c): the CUE B and CUE Mode settings, their "
@@ -141,7 +147,7 @@ def addon(m7, m4, built_with):
          "new": h(bl(0x0812E4D8, s4["rt_select_button"])),
          "asm_old": "bl #0x812e2e0", "asm_new": "bl #%#x" % s4["rt_select_button"],
          "what": "MIXER page, a sends button pressed: in CUE Mode Mono, CUE pressed while CUE is shown "
-                 "selects CUE B (index 6) and the button reads \"CUE B\"; pressed again, CUE."},
+                 "selects CUE B (index 6) and the button reads \"CUE2\"; pressed again, CUE."},
         {"group": "Split cue screens", "address": "0x0812e6a4", "old": "fff71cfe",
          "new": h(bl(0x0812E6A4, s4["rt_select"])),
          "asm_old": "bl #0x812e2e0", "asm_new": "bl #%#x" % s4["rt_select"],

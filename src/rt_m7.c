@@ -83,8 +83,11 @@ static struct rt_state *state(void)
         uint32_t *w = (uint32_t *)s;
         for (unsigned i = 0; i < sizeof *s / 4; i++)
             w[i] = 0;
-        for (unsigned i = 0; i < TRACKS; i++)
+        float off = send_curve(0.f);  /* CUE B at 0, as a value the screens can show */
+        for (unsigned i = 0; i < TRACKS; i++) {
             s->pre[i].idle = s->post[i].idle = 1;
+            s->pre[i].value = s->post[i].value = off;
+        }
         s->cueb.cap = MAXF;
         s->cueb.l = s->bl;
         s->cueb.r = s->br;
@@ -196,4 +199,39 @@ __attribute__((naked)) void rt_phones_hook(void)
     __asm volatile(
         "mov r3, r6\n"
         "b rt_phones\n");
+}
+
+/* At 0x0804f9a6, in place of "vldr s1, [r4, #0x30]": the strip routine picks the level it reports to
+ * the screens for the send the MIXER page shows (mixer +0xe6c, set by the page). For ids it doesn't
+ * know it reports +0x30; for CUE B, report the track's CUE B value instead, so the page's faders follow
+ * it. r4 is the strip, r8 the mixer, the strip's index is the u16 at the routine's sp + 0x14.
+ * Only r0, r1 and s1 change. */
+__attribute__((naked)) void rt_level_hook(void)
+{
+    __asm volatile(
+        "push {r0, r1}\n"
+        "vldr s1, [r4, #0x30]\n"
+        "ldrh.w r0, [r8, #0xe6c]\n"
+        "movw r1, %[cueb]\n"
+        "cmp r0, r1\n"
+        "bne 1f\n"
+        "ldr r1, =%[state]\n"
+        "ldr r0, [r1]\n"
+        "ldr r1, =%[magic]\n"
+        "cmp r0, r1\n"
+        "bne 1f\n"
+        "ldrh r0, [sp, #0x1c]\n"
+        "cmp r0, %[tracks]\n"
+        "bhs 1f\n"
+        "add r0, r0, r0, lsl #1\n"
+        "ldr r1, =%[pre_value]\n"
+        "add r1, r1, r0, lsl #3\n"
+        "vldr s1, [r1]\n"
+        "1:\n"
+        "pop {r0, r1}\n"
+        "bx lr\n"
+        ".ltorg\n"
+        :
+        : [cueb] "i"(ID_CUEB), [state] "i"(RT_STATE), [magic] "i"(RT_MAGIC), [tracks] "i"(TRACKS),
+          [pre_value] "i"(RT_STATE + __builtin_offsetof(struct rt_state, pre) + 8));
 }

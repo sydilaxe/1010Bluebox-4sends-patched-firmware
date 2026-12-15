@@ -333,6 +333,34 @@ class SplitCue(unittest.TestCase):
                          (CTX, 0x0D, 0x1234, MIXER, CTX))
         self.assertEqual(e.r32(STATE + S_FRESH), 1, "rt_mix ran")
 
+    def level_reported(self, selected, index):
+        """Run the strip routine's pick of the level it reports for the shown send (0x0804f9a6)."""
+        e = self.e
+        strip = MIXER + 0x20 + index * 0x130
+        e.wf(strip + 0x30, [0.123])
+        e.uc.mem_write(MIXER + 0xE6C, struct.pack("<H", selected))
+        sp = e.reg("sp")
+        e.uc.mem_write(sp + 0x14, struct.pack("<I", index))
+        e.reg("r4", strip)
+        e.reg("r8", MIXER)
+        e.reg("r0", 0x1111)
+        e.reg("r1", 0x2222)
+        e.reg("lr", 0x0804F9A7)
+        e.run(0x0804F9A6, 0x0804F9AA)
+        self.assertEqual((e.reg("r0"), e.reg("r1"), e.reg("sp")), (0x1111, 0x2222, sp), "registers kept")
+        return struct.unpack("<f", struct.pack("<I", e.reg("s1")))[0]
+
+    def test_mixer_page_shows_cue_b_levels(self):
+        e = self.e
+        e.event(MIX_NODE, 1, ID_CUEB, 700)
+        self.block()
+        value = lambda i: struct.unpack("<f", e.uc.mem_read(STATE + S_PRE + 0x18 * i + 8, 4))[0]  # noqa: E731
+        self.assertAlmostEqual(value(1), -12.0, places=3, msg="the value as set: dB, as the stock sends keep it")
+        self.assertLess(value(0), -60.0, "a track never set shows as off, not 0 dB")
+        self.assertAlmostEqual(self.level_reported(ID_CUEB, 1), value(1), places=6)
+        self.assertAlmostEqual(self.level_reported(ID_CUEB, 0), value(0), places=6)
+        self.assertAlmostEqual(self.level_reported(0x180, 1), 0.123, places=6, msg="other ids: as stock")
+
     def test_output_node_vtable(self):
         self.assertEqual(struct.unpack_from("<I", self.image, 0x0806AA00 - BASE)[0], SYM["rt_out"] | 1)
 
@@ -393,7 +421,7 @@ class Screens(unittest.TestCase):
         self.assertEqual(rec(0x117)[:3] + rec(0x117)[5:], (0x117, 3, label, -5, 5, key), "the stock one, as passed")
         i, kind, lab, names, count, lo, hi, k = rec(ID_CUEB)
         self.assertEqual((i, kind, lo, hi), (ID_CUEB, 8, 0, 1000), "a send, like CUE")
-        self.assertEqual((self.cstr(lab), self.cstr(k)), ("CUE B:", "aux1bsend"))
+        self.assertEqual((self.cstr(lab), self.cstr(k)), ("CUE2:", "aux1bsend"))
         i, kind, lab, names, count, lo, hi, k = rec(ID_CUE_MODE)
         self.assertEqual((i, kind, count), (ID_CUE_MODE, 5, 2), "a list of two")
         self.assertEqual((self.cstr(lab), self.cstr(k)), ("CUE Mode:", "cuemode"))
@@ -445,7 +473,7 @@ class Screens(unittest.TestCase):
         self.page(1, 3)
         self.e.call(SYM4["rt_select_button"], PAGE, 3)
         b = self.CUE_BUTTONS
-        self.assertEqual(self.calls, [("select", PAGE, 6), ("label", b[1], "CUE B"), ("label", b[2], "CUE B"),
+        self.assertEqual(self.calls, [("select", PAGE, 6), ("label", b[1], "CUE2"), ("label", b[2], "CUE2"),
                                       ("lit", b[0], 1), ("lit", b[1], 1), ("lit", b[2], 1)])
         self.calls = []
         self.e.call(SYM4["rt_select_button"], PAGE, 3)           # and back
@@ -472,8 +500,8 @@ class Screens(unittest.TestCase):
         self.cue_mode(1)
         self.page(1, 6)
         self.e.call(SYM4["rt_select"], PAGE, 6)
-        self.assertEqual(self.calls[:3], [("select", PAGE, 6), ("label", self.CUE_BUTTONS[1], "CUE B"),
-                                          ("label", self.CUE_BUTTONS[2], "CUE B")])
+        self.assertEqual(self.calls[:3], [("select", PAGE, 6), ("label", self.CUE_BUTTONS[1], "CUE2"),
+                                          ("label", self.CUE_BUTTONS[2], "CUE2")])
 
     def test_volume_row_untouched(self):
         self.cue_mode(1)
@@ -529,7 +557,7 @@ class RealFirmware(unittest.TestCase):
 
     def test_hooks_replace_what_the_official_file_holds(self):
         hooks = [p for p in RT["patches"] if "asm_old" in p or p["group"] == "Split cue screens"]
-        self.assertEqual(len(hooks), 11)
+        self.assertEqual(len(hooks), 12)
         for p in hooks:
             a = int(p["address"], 16) - BASE
             old = bytes.fromhex(p["old"])
