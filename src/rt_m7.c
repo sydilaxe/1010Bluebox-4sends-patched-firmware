@@ -1,8 +1,9 @@
 /* Routing add-on, audio core (M7): split cue.
  *
- * CUE Mode Mono (parameter 0x2c1, global target 0x18) makes the PHONES jack two mono sends, the way
- * OUT 2 Mode Mono splits OUT2 and OUT3: left = the CUE bus summed to mono, right = a new per-track
- * CUE B send (parameter 0x2c0, targets 0-11) summed to mono. Both go through the PHONES level.
+ * CUE Mode Mono (parameter 0x1da, on MAIN: target 0x0c, or global 0x18) makes the PHONES jack two
+ * mono sends, the way OUT 2 Mode Mono splits OUT2 and OUT3: left = the CUE bus summed to mono, right =
+ * a new per-track CUE B send (parameter 0x1d9, targets 0-11) summed to mono. Both go through the PHONES
+ * level. The screens (src/rt_m4.c) send both the way they send every other setting.
  * CUE Mode Stereo (the default) and Phones Src = MAIN leave the phones exactly as stock.
  *
  * Three hooks (docs/routing.md has the addresses and what each replaces):
@@ -21,8 +22,9 @@
 
 #define RT_STATE 0x2404C400u
 #define RT_MAGIC 0x31545234u          /* "4RT1" */
-#define ID_CUEB 0x2c0u                /* per track, targets 0-11, the same units as CUE (0x15d) */
-#define ID_CUE_MODE 0x2c1u            /* global, target 0x18: 0 Stereo, 1 Mono */
+#define ID_CUEB 0x1d9u                /* per track, targets 0-11, the same units as CUE (0x15d) */
+#define ID_CUE_MODE 0x1dau            /* MAIN (target 0x0c) or global (0x18): 0 Stereo, 1 Mono */
+#define T_MAIN 0x0cu
 #define T_GLOBAL 0x18u
 #define EV_PARAM 0x39u
 #define TRACKS 12
@@ -111,7 +113,7 @@ void rt_event(struct rt_state *s, const struct event *e)
         float v = send_curve((float)e->value * 0.001f);
         send_set(&s->pre[e->target], v);
         send_set(&s->post[e->target], v);
-    } else if (e->id == ID_CUE_MODE && e->target == T_GLOBAL) {
+    } else if (e->id == ID_CUE_MODE && (e->target == T_MAIN || e->target == T_GLOBAL)) {
         s->cue_mode = e->value != 0;
     }
 }

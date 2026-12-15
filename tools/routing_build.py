@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the routing add-on's code (src/rt_m7.c) and write addons/routing.json.
+"""Build the routing add-on's code (src/rt_m7.c, src/rt_m4.c) and write addons/routing.json.
 
     sudo apt-get install gcc-arm-none-eabi      # or Arm's own arm-none-eabi toolchain
     python3 tools/routing_build.py              # shows the symbols and sizes
@@ -18,18 +18,20 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = os.path.join(ROOT, "src", "rt_m7.c")
-LD = os.path.join(ROOT, "src", "rt_m7.ld")
 OUT = os.path.join(ROOT, "addons", "routing.json")
-CODE = 0x080D0000
 CC = "arm-none-eabi-gcc"
-CFLAGS = ["-mcpu=cortex-m7", "-mthumb", "-mfloat-abi=hard", "-mfpu=fpv5-d16", "-Os", "-std=c11",
-          "-Wall", "-Wextra", "-Werror", "-ffreestanding", "-fno-builtin",
-          "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections", "-fno-common",
-          "-nostdlib", "-nostartfiles", "-Wl,--gc-sections", "-Wl,-e,rt_mix_hook"]
+COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffreestanding",
+          "-fno-builtin", "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections",
+          "-fno-common", "-nostdlib", "-nostartfiles", "-Wl,--gc-sections"]
+# (source, linker script, address, flags): the audio core's code, then the screens'
+M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_hook"])
+M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 BCD = "1.70"
+ID_CUEB, ID_CUE_MODE = 0x1D9, 0x1DA
+ROWS = 0x0814AE70           # MAIN's settings rows (u16 ids, zero-terminated)
+SENDS = 0x0814B7E8          # the MIXER sends page's index -> setting id table
 
 
 def bl(at, to):
@@ -44,11 +46,31 @@ def bl(at, to):
     return struct.pack("<HH", hi, lo)
 
 
-def compile_code():
+def bcond(at, to, cond):
+    """Thumb-2 conditional B.W (T3) from at to to, as 4 bytes."""
+    off = to - (at + 4)
+    assert -(1 << 20) <= off < (1 << 20) and off % 2 == 0
+    s = (off >> 20) & 1
+    j2, j1 = (off >> 19) & 1, (off >> 18) & 1
+    hi = 0xF000 | (s << 10) | (cond << 6) | ((off >> 12) & 0x3F)
+    lo = 0x8000 | (j1 << 13) | (j2 << 11) | ((off >> 1) & 0x7FF)
+    return struct.pack("<HH", hi, lo)
+
+
+HS = 2
+
+
+def u16s(vals):
+    return struct.pack("<%dH" % len(vals), *vals)
+
+
+def compile_code(core):
+    name, _, flags = core
+    src, ld = (os.path.join(ROOT, "src", name + ext) for ext in (".c", ".ld"))
     with tempfile.TemporaryDirectory() as d:
         elf = os.path.join(d, "rt.elf")
         binf = os.path.join(d, "rt.bin")
-        subprocess.run([CC] + CFLAGS + ["-T", LD, "-o", elf, SRC], check=True)
+        subprocess.run([CC] + COMMON + flags + ["-T", ld, "-o", elf, src], check=True)
         subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", "-j", ".text", elf, binf], check=True)
         with open(binf, "rb") as f:
             code = f.read()
@@ -64,15 +86,18 @@ def compile_code():
     return code, syms, "%s %s" % (CC, version)
 
 
-def addon(code, syms, built_with):
-    s = syms
+def addon(m7, m4, built_with):
+    code, s = m7
+    code4, s4 = m4
     h = lambda b: b.hex()  # noqa: E731
+    rows_old = [0x177, 0x170, 0x171, 0x18B, 0x116, 0xB5] + list(range(0x130, 0x13C)) + [0]
+    rows_new = [ID_CUE_MODE] + rows_old[:-1]
     patches = [
-        {"group": "Split cue", "address": "%#010x" % CODE, "old": "00" * len(code), "new": h(code),
+        {"group": "Split cue", "address": "%#010x" % M7[1], "old": "00" * len(code), "new": h(code),
          "symbols": {k: "%#010x" % v for k, v in sorted(s.items(), key=lambda kv: kv[1])},
-         "what": "The routing code (src/rt_m7.c, built by tools/routing_build.py), in the empty gap: the "
-                 "CUE B bus, the phones split and the hooks' entry points. Its state is at 0x2404c400, RAM "
-                 "neither core uses."},
+         "what": "The routing code for the audio core (src/rt_m7.c, built by tools/routing_build.py), in the "
+                 "empty gap: the CUE B bus, the phones split and the hooks' entry points. Its state is at "
+                 "0x2404c400, RAM neither core uses."},
         {"group": "Split cue", "address": "0x0804fd96", "old": "0d213846", "new": h(bl(0x0804FD96, s["rt_mix_hook"])),
          "asm_old": "movs r1, #0xd; mov r0, r7", "asm_new": "bl #%#x" % s["rt_mix_hook"],
          "what": "Mixer process, right after the channel-strip loop: calls rt_mix_hook, which reads this "
@@ -87,6 +112,46 @@ def addon(code, syms, built_with):
          "new": h(struct.pack("<I", s["rt_out"] | 1)),
          "what": "Output node's vtable, process: rt_out notes where the node is (for the phones level and the "
                  "Phones Src flag), then runs the official 0x0804e21c."},
+        {"group": "Split cue screens", "address": "%#010x" % M4[1], "old": "00" * len(code4), "new": h(code4),
+         "symbols": {k: "%#010x" % v for k, v in sorted(s4.items(), key=lambda kv: kv[1])},
+         "what": "The routing code for the screens (src/rt_m4.c): the CUE B and CUE Mode settings, their "
+                 "defaults, and the MIXER page's CUE / CUE B button."},
+        {"group": "Split cue screens", "address": "0x08135fec", "old": "fef74efe",
+         "new": h(bl(0x08135FEC, s4["rt_defs"])),
+         "asm_old": "bl #0x8134c8c", "asm_new": "bl #%#x" % s4["rt_defs"],
+         "what": "The settings' definitions, the last one (0x117): rt_defs makes it, then CUE B (0x1d9, a "
+                 "0-1000 send like CUE, saved as \"aux1bsend\") and CUE Mode (0x1da, Stereo/Mono, saved as "
+                 "\"cuemode\")."},
+        {"group": "Split cue screens", "address": "0x08120534", "old": "fff7abfe",
+         "new": h(bl(0x08120534, s4["rt_track_defaults"])),
+         "asm_old": "bl #0x812028e", "asm_new": "bl #%#x" % s4["rt_track_defaults"],
+         "what": "A track's default settings, the last one (0x173): then CUE B at 0."},
+        {"group": "Split cue screens", "address": "0x08120848", "old": "fff721fd",
+         "new": h(bl(0x08120848, s4["rt_main_defaults"])),
+         "asm_old": "bl #0x812028e", "asm_new": "bl #%#x" % s4["rt_main_defaults"],
+         "what": "MAIN's default settings, the last one (0x162): then CUE Mode Stereo."},
+        {"group": "Split cue screens", "address": "%#010x" % (ROWS + 7 * 2), "old": h(u16s(rows_old)),
+         "new": h(u16s(rows_new)),
+         "what": "MAIN's settings rows (MAIN -> B): CUE Mode goes in right under OUT 2 Mode (0x18c); the rows "
+                 "after it move down one. The list has room for 68."},
+        {"group": "Split cue screens", "address": "%#010x" % (SENDS + 6 * 2), "old": "0000",
+         "new": h(u16s([ID_CUEB])),
+         "what": "The MIXER sends page's index -> setting table: index 6, unused, becomes CUE B."},
+        {"group": "Split cue screens", "address": "0x0812e4d8", "old": "fff702ff",
+         "new": h(bl(0x0812E4D8, s4["rt_select_button"])),
+         "asm_old": "bl #0x812e2e0", "asm_new": "bl #%#x" % s4["rt_select_button"],
+         "what": "MIXER page, a sends button pressed: in CUE Mode Mono, CUE pressed while CUE is shown "
+                 "selects CUE B (index 6) and the button reads \"CUE B\"; pressed again, CUE."},
+        {"group": "Split cue screens", "address": "0x0812e6a4", "old": "fff71cfe",
+         "new": h(bl(0x0812E6A4, s4["rt_select"])),
+         "asm_old": "bl #0x812e2e0", "asm_new": "bl #%#x" % s4["rt_select"],
+         "what": "MIXER page setup, reselecting what was selected: CUE B stays CUE B in Mono and becomes CUE "
+                 "in Stereo; the button's label and light follow."},
+        {"group": "Split cue screens", "address": "0x0812dfa0", "old": "bff42caf",
+         "new": h(bcond(0x0812DFA0, s4["rt_fader_hook"], HS)),
+         "asm_old": "bhs.w #0x812ddfc", "asm_new": "bhs.w #%#x" % s4["rt_fader_hook"],
+         "what": "A MIXER fader's styling, for setting ids the page doesn't style (0x174 and up): CUE B's "
+                 "faders get CUE's colour, then the function returns as before."},
         {"group": "Version", "address": "0x0807623c", "old": "6001", "new": "7001",
          "what": "Device release (bcdDevice) 1.60 -> 1.70: the routing build. Removing the add-on gives 1.60 back."},
         {"group": "Version", "address": "0x080dff00", "old": "312e352e33750000", "new": "312e352e33720000",
@@ -100,9 +165,10 @@ def addon(code, syms, built_with):
         "shows": "1.5.3r",
         "bcdDevice": BCD,
         "built_with": built_with,
-        "description": "Split cue: CUE Mode Mono makes the PHONES jack two mono sends, the CUE bus on the left "
-                       "and a new per-track CUE B send on the right, like OUT 2 Mode Mono. Audio core only so far: "
-                       "the screens can't set CUE Mode or CUE B yet. Layout and hooks: docs/routing.md.",
+        "description": "Split cue: CUE Mode Mono (MAIN -> B) makes the PHONES jack two mono sends, the CUE bus "
+                       "on the left and a new per-track CUE B send on the right, like OUT 2 Mode Mono. On the "
+                       "MIXER sends page, press CUE twice for CUE B. Both save with the project. Layout and "
+                       "hooks: docs/routing.md.",
         "patches": patches,
     }
 
@@ -112,17 +178,19 @@ def render(a):
 
 
 def main():
-    code, syms, built_with = compile_code()
-    text = render(addon(code, syms, built_with))
+    code, syms, built_with = compile_code(M7)
+    code4, syms4, _ = compile_code(M4)
+    text = render(addon((code, syms), (code4, syms4), built_with))
     if "--check" in sys.argv:
         with open(OUT) as f:
             if f.read() != text:
                 sys.exit("addons/routing.json differs from a fresh build (%s)" % built_with)
         print("addons/routing.json matches a fresh build")
         return
-    for k, v in sorted(syms.items(), key=lambda kv: kv[1]):
-        print("%#010x %s" % (v, k))
-    print("%d bytes at %#x, %s" % (len(code), CODE, built_with))
+    for c, sy, core in ((code, syms, M7), (code4, syms4, M4)):
+        for k, v in sorted(sy.items(), key=lambda kv: kv[1]):
+            print("%#010x %s" % (v, k))
+        print("%d bytes at %#x, %s" % (len(c), core[1], built_with))
     if "--write" in sys.argv:
         with open(OUT, "w") as f:
             f.write(text)

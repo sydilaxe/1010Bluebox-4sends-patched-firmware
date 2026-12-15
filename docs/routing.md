@@ -1,9 +1,8 @@
 # Routing add-on: how it hooks the audio engine
 
-The routing add-on (`addons/routing.json`, built from `src/rt_m7.c` by `tools/routing_build.py`) goes on
-top of latency patch 1.1.4. Version 0.1.0 has the **split cue** audio path only. The screens can't set
-CUE Mode or CUE B yet, so on a bluebox it changes nothing you can hear until the UI part lands. It
-reports `bcdDevice` 1.70 and shows **1.5.3r**.
+The routing add-on (`addons/routing.json`, built from `src/rt_m7.c` and `src/rt_m4.c` by
+`tools/routing_build.py`) goes on top of latency patch 1.1.4. Version 0.2.0 has **split cue**: the audio
+path (0.1.0) and the screens to set it. It reports `bcdDevice` 1.70 and shows **1.5.3r**.
 
 Addresses are flash addresses in the official desktop 1.5.2 `BLUEBOX.BIN` (the file's first byte is at
 `0x08040000`). Everything below was read from that file.
@@ -30,12 +29,12 @@ by posting events.
 
 ## Split cue
 
-New parameters (ids above anything the stock firmware or Cobalt uses):
+New settings. Their ids are free in both cores and below `0x20a`, the end of the M4's definitions table:
 
-| Id | Target | Value |
-|---|---|---|
-| `0x2c0` CUE B send | track, 0–11 | as CUE (`0x15d`): the same units and curve |
-| `0x2c1` CUE Mode | `0x18` (global) | 0 Stereo (stock), 1 Mono |
+| Id | Kept in | Sent with target | Value | Saved as |
+|---|---|---|---|---|
+| `0x1d9` CUE B send | each track's settings | the track, 0–11 | as CUE (`0x15d`): 0–1000, the same curve | `aux1bsend` |
+| `0x1da` CUE Mode | MAIN's settings | `0x0c` (MAIN); `0x18` also accepted | 0 Stereo (stock), 1 Mono | `cuemode` |
 
 In CUE Mode Mono the PHONES jack carries two mono sends: left the CUE bus as (L + R) / 2, right the CUE B
 bus as (L + R) / 2, both through the PHONES level. A stereo breakout cable gives two cue feeds, as OUT 2
@@ -45,7 +44,7 @@ from the strip's own CUE records every block.
 
 | Site | Was | Now |
 |---|---|---|
-| `0x0804fd96` (mixer, after the strip loop) | `movs r1, #0xd; mov r0, r7` | `bl rt_mix_hook`: reads the mixer's and the global queue for `0x2c0`/`0x2c1`, clears the CUE B bus, adds every strip with an input into it (in Mono only), then does the two instructions |
+| `0x0804fd96` (mixer, after the strip loop) | `movs r1, #0xd; mov r0, r7` | `bl rt_mix_hook`: reads the mixer's and the global queue for `0x1d9`/`0x1da`, clears the CUE B bus, adds every strip with an input into it (in Mono only), then does the two instructions |
 | `0x08051f74` (final stage, phones right) | `bl 0x08055c5c` (copy) | `bl rt_phones_hook`: the copy, then in Mono rewrites both phones channels. The CUE B bus is used once: a block the mixer didn't refill gives silence, not a repeat |
 | `0x0806aa00` (output node vtable, process) | `0x0804e21d` | `rt_out`: notes the node's address (phones level, Phones Src), then the official process |
 | `0x0807623c` | `bcdDevice` 1.60 | 1.70 |
@@ -55,16 +54,49 @@ The code is at `0x080d0000` (under 1 KB, room to `0x080d4000`), clear of the pat
 (`0x080dfa00`–`0x080dffff`). Its state is at `0x2404c400`–`0x2404cc00`, above the metrics add-on's
 counters, RAM neither core refers to (a test checks). It initialises itself on first use (magic "4RT1").
 
+### The screens (M4)
+
+How the interface core keeps settings, as far as split cue needs it:
+
+| Thing | Where | Layout |
+|---|---|---|
+| Definitions | table at `*0x3001eb30`, `0x1c` bytes per id, ids up to `0x20a` (`0x08134c04`) | `+0` id, `+2` kind (`5` = list, `8` = send level), `+4` label, `+8` list names, `+0xc` list count, `+0x10`/`+0x14` min/max, `+0x18` the key a project saves it under (`0x08136134`). Made at start-up by `0x08134cc4`, through `0x08134c8c` (a value) and `0x08134c38` (a list) |
+| Settings | object `0x300173d0` | track sets at `+0xc08 + track × 0x30`, MAIN's at `+0xe78`. A set: `+4` entries (8 bytes: id, value), `+0xa` count, `+0xc` room (`0x44`). Get `0x08120234`, write `0x08120264` (only ids already in the set), add `0x0812028e`. Defaults `0x081202b8` by kind: 1 track, 2 MAIN |
+| Setter | `0x08124b44(settings, &channel, id, value)` | writes the set and sends `(channel, id, value)` to the audio core (`0x08108784`); OUT 2 Mode is also sent to `0x18` |
+| Getter | `0x08121b50(settings, &channel, &id, &value)` | channel 0–11 a track, `0x0c` MAIN |
+| Save, load | `0x08120b84`, `0x08120c..` | every entry of a set whose id has a key; load starts from the defaults, so an older project gets CUE B 0 and CUE Mode Stereo |
+| Project apply | `0x08125630` | after defaults or a load, resends every entry of the track sets and of MAIN's to the audio core |
+| MAIN's rows | `0x0814ae70`, u16 ids, zero-terminated, room for 68 | what MAIN → B lists (`0x08121cf4`) |
+| MIXER page | setup `0x0812e54c(page, mode)`, select `0x0812e2e0(page, index)` | `+0xd26c` mode (1 = sends); `+0xd270 + mode × 4` the selected index; `+0xbca0` the selected setting id; buttons `+0xbcc4 + i × 0xa0`, three rows `0x3c0` apart (sends: rows 1 and 2), labels `0x0813820c`, lit `0x08138220`. Sends index → id at `0x0814b7e8`: Pan, FX1, FX2, CUE, OUT2, OUT3, then two free. A fader shows any id through the getter (`0x0812dde8`); its colour comes from a switch on the id (CUE 2, OUT2 3, OUT3 4) |
+
+| Site | Was | Now |
+|---|---|---|
+| `0x08135fec` (definitions, the last one) | `bl 0x08134c8c` (`0x117`) | `bl rt_defs`: that one, then CUE B (send, 0–1000, "CUE B:") and CUE Mode (list Stereo/Mono, "CUE Mode:") |
+| `0x08120534` (a track's defaults, the last) | `bl 0x0812028e` (`0x173`) | `bl rt_track_defaults`: then CUE B 0 |
+| `0x08120848` (MAIN's defaults, the last) | `bl 0x0812028e` (`0x162`) | `bl rt_main_defaults`: then CUE Mode Stereo |
+| `0x0814ae7e` (MAIN's rows) | `0x177` … | CUE Mode right under OUT 2 Mode, the rest one down |
+| `0x0814b7f4` (sends index 6) | 0 | CUE B |
+| `0x0812e4d8` (MIXER, a sends button) | `bl 0x0812e2e0` | `bl rt_select_button`: in Mono, CUE pressed while CUE is shown selects index 6 (CUE B) |
+| `0x0812e6a4` (MIXER setup, reselect) | `bl 0x0812e2e0` | `bl rt_select`: index 6 only in Mono (else CUE); the CUE button reads "CUE B" and stays lit while CUE B is shown |
+| `0x0812dfa0` (MIXER fader colour) | `bhs.w 0x0812ddfc` (ids `0x174` and up) | `bhs.w rt_fader_hook`: CUE B gets CUE's colour, then the same return |
+
+The M4 code is at `0x080d4000` (about 0.5 KB, room to `0x080d6000`) and keeps no state.
+
 ## Tests
 
-`tests/test_routing.py` runs the add-on with the real firmware around it in an emulator: the CUE B sends
-follow events and the stock pre/post switch, mono sources reach both sides, Stereo mixes nothing, the
-phones split, Stereo and Phones Src MAIN untouched, and the mixer hook leaves the registers the mixer
-needs. The firmware's DSP routines use the M7's double-precision FPU, which unicorn's M-profile models
+`tests/test_routing.py` runs the add-on with the real firmware around it in an emulator. Audio core: the
+CUE B sends follow events and the stock pre/post switch, CUE Mode arrives from MAIN or global, mono
+sources reach both sides, Stereo mixes nothing, the phones split, Stereo and Phones Src MAIN untouched,
+and the mixer hook leaves the registers the mixer needs. Screens: the definitions (and the key a project
+saves under) as the firmware reads them, both defaults made by the firmware's own defaults routine,
+MAIN's rows, and the MIXER page's CUE / CUE B selection, labels, lights and fader colour, with the page's
+drawing routines replaced by recorders. The firmware's DSP routines use the M7's double-precision FPU, which unicorn's M-profile models
 can't run, so the tests run them on an A-profile core in Thumb state.
 
 ## Not done yet
 
-- The screens: CUE Mode row, CUE B controls, saving them in projects (the M4 side).
+- CUE B on the TRACK page (only the MIXER sends page has it so far).
 - The USB send bus and the USB return as an input source.
-- Testing on a bluebox. Until the screens can send `0x2c0`/`0x2c1`, the build behaves as 1.1.4.
+- Testing on a bluebox. Things the emulator can't show: how the CUE Mode row and the "CUE B" label
+  look, and whether the other output pages that share MAIN's row list (`0x0d`–`0x12`) also show a CUE Mode
+  row (it would do nothing there: only MAIN's is read).
