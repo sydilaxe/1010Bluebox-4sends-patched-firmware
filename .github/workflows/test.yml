@@ -1,0 +1,30 @@
+name: test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Patch table, both patchers, no firmware
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No firmware image is committed
+        run: |
+          if git ls-files | grep -iE '\.bin$'; then echo "::error::a firmware image is committed"; exit 1; fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install capstone, unicorn and keystone
+        run: pip install -r requirements-dev.txt
+      - name: Python tests (tables, encodings, emulated routines, patcher, bbstat)
+        run: python3 -m unittest discover -s tests -v
+      - name: The browser patcher's logic
+        run: node tests/test_browser.cjs
+      - name: patcher.html matches patches.json
+        run: python3 tools/build_html.py --check

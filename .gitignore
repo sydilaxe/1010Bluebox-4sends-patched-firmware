@@ -1,0 +1,6 @@
+# firmware images are never committed, original or patched
+*.BIN
+*.bin
+__pycache__/
+host/bbstat
+node_modules/

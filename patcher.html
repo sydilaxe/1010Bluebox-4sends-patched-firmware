@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bluebox USB latency patch</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1d2430; --muted: #5b6676; --bg: #f6f7f9; --card: #fff;
+          --line: #d8dde5; --accent: #2f6d93; --ok: #1f7a4d; --bad: #b3261e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg: #e6e9ee; --muted: #9aa5b4; --bg: #14181e; --card: #1c222a; --line: #313a46;
+            --accent: #6fb0d8; --ok: #5cc28f; --bad: #f08a80; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg);
+         background: var(--bg); }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .warn { border-left: 4px solid var(--accent); background: var(--card); padding: 12px 16px; margin: 0 0 24px;
+          border-radius: 0 8px 8px 0; }
+  #drop { display: block; border: 2px dashed var(--line); border-radius: 12px; background: var(--card);
+          padding: 36px 20px; text-align: center; cursor: pointer; }
+  #drop:hover, #drop.over, #drop:focus-within { border-color: var(--accent); }
+  #drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  #status { margin: 20px 0 8px; min-height: 1.5em; font-weight: 600; }
+  #status.ok { color: var(--ok); } #status.bad { color: var(--bad); }
+  .hash { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); word-break: break-all; }
+  button { font: inherit; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 8px;
+           padding: 10px 18px; cursor: pointer; margin-top: 12px; }
+  button[hidden] { display: none; }
+  table { width: 100%; border-collapse: collapse; margin-top: 28px; background: var(--card); border-radius: 8px;
+          overflow: hidden; font-size: .9rem; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  td:nth-child(-n+2), th:nth-child(-n+2) { white-space: nowrap; }
+  td code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  footer { margin-top: 32px; color: var(--muted); font-size: .85rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>bluebox USB latency patch</h1>
+  <p class="sub" id="sub"></p>
+  <p class="warn">Unofficial: not made, endorsed or supported by 1010music. Keep your original
+    <code>BLUEBOX.BIN</code> and back up your projects. Your file never leaves this page: nothing is uploaded.</p>
+
+  <label id="drop">
+    <input type="file" id="file" accept=".bin,.BIN">
+    <strong>Drop your BLUEBOX.BIN here</strong> or click to choose it.<br>
+    <span class="hash">The official desktop 1.5.2 file to patch it, or a patched one to restore the official file.</span>
+  </label>
+
+  <div id="status" role="status" aria-live="polite"></div>
+  <div class="hash" id="detail"></div>
+  <button id="go" hidden></button>
+
+  <table>
+    <thead><tr><th>Address</th><th>Group</th><th>What changes</th></tr></thead>
+    <tbody id="changes"></tbody>
+  </table>
+
+  <footer>Source, notes and the command-line patcher:
+    <a href="https://github.com/sydilaxe/1010Bluebox-patching-dev">sydilaxe/1010Bluebox-patching-dev</a>.</footer>
+</main>
+
+<!-- The patch table. Generated from patches.json by tools/build_html.py; tests check they match. -->
+<script id="manifest" type="application/json">
+{"name":"bluebox USB latency patch","version":"1.1.4","firmware":"1010music bluebox desktop 1.5.2","shows":"1.5.3u","base":"0x08040000","size":1102620,"stock_sha256":"38a7944c9eed15dac18e2dac89e7574c9112f60b20324d77a4c26ba522607126","patches":[{"group":"USB rings","address":"0x08065146","old":"4010","new":"8010","asm_old":"asrs r0, r0, #1","asm_new":"asrs r0, r0, #2","what":"Capture ring pre-fill on SET_INTERFACE: half the ring becomes a quarter (192 to 96 frames)."},{"group":"USB rings","address":"0x08065210","old":"4010","new":"8010","asm_old":"asrs r0, r0, #1","asm_new":"asrs r0, r0, #2","what":"Playback ring pre-fill on SET_INTERFACE: half the ring becomes a quarter (192 to 96 frames)."},{"group":"USB rings","address":"0x08065ce0","old":"a1f1c002","new":"a1f2f002","asm_old":"sub.w r2, r1, #0xc0","asm_new":"subw r2, r1, #0xf0","what":"Playback feedback target, which the loop reads as free space: 192 free becomes 240 free, so the ring is held at 144 frames (3 ms). 1.1.0 to 1.1.2 held 96 (2 ms): its low point between packets, ~27 frames, left less than one packet of slack, so each packet the host skipped played 1 ms (3 blocks) of silence. 144 rides out a skipped packet."},{"group":"USB rings","address":"0x08065d10","old":"a1f1b906","new":"a1f2e906","asm_old":"sub.w r6, r1, #0xb9","asm_new":"subw r6, r1, #0xe9","what":"The same target below it (inside an IT LT block), keeping its 7-frame step."},{"group":"USB rings","address":"0x0804c788","old":"9f2b","new":"6f2b","asm_old":"cmp r3, #0x9f","asm_new":"cmp r3, #0x6f","what":"For a host that doesn't read the feedback endpoint, the engine slips a frame to keep the playback ring in a window around the target: its low edge, 160 to 112 frames. Linux reads feedback, so the Brick never takes this path."},{"group":"USB rings","address":"0x0804c936","old":"e02e","new":"b02e","asm_old":"cmp r6, #0xe0","asm_new":"cmp r6, #0xb0","what":"The same window's high edge, 224 to 176 frames."},{"group":"USB rings","address":"0x0804c93c","old":"e021","new":"b021","asm_old":"movs r1, #0xe0","asm_new":"movs r1, #0xb0","what":"The same high edge, its second use (a MOVLT inside an IT block; decoded alone it reads as MOVS)."},{"group":"Version","address":"0x080dff00","old":"0000000000000000","new":"312e352e33750000","what":"The text \"1.5.3u\", written into the empty gap between the two cores' images (all zero from 0x0808a0d0 to 0x080e0000, nothing points into it). The official \"1.5.2\" string stays: its last byte is also the \"2\" in option lists and a keypad, merged by the linker."},{"group":"Version","address":"0x081315a0","old":"d06b1408","new":"00ff0d08","what":"TOOLS screen version label (UI core, at 0x0813149c): points at \"1.5.3u\" instead of \"1.5.2\"."},{"group":"Version","address":"0x0813a1f4","old":"d06b1408","new":"00ff0d08","what":"Version label (UI core, at 0x0813a1b2, x 200, 120 pixels wide): points at \"1.5.3u\"."},{"group":"Version","address":"0x08141ab4","old":"d06b1408","new":"00ff0d08","what":"Start-up screen version label (UI core, at 0x08141a8a, x 200, 120 pixels wide): points at \"1.5.3u\"."},{"group":"Capture ring","address":"0x0806545a","old":"d0e90426","new":"7af059fd","asm_old":"ldrd r2, r6, [r0, #0x10]","asm_new":"bl #0x80dff10","what":"Capture packet send: reads the ring's two positions through the new routine at 0x080dff10 instead of directly."},{"group":"Capture ring","address":"0x080dff10","old":"000000000000000000000000000000000000000000000000000000000000000000000000","new":"d0e90426b2eb060c48bf0cf5106cbcf5906fd8bf7047b2f5107648bf06f5106646617047","code":["ldrd r2, r6, [r0, #0x10]","subs.w ip, r2, r6","it mi","addmi.w ip, ip, #0x900","cmp.w ip, #0x480","it le","bxle lr","subs.w r6, r2, #0x240","it mi","addmi.w r6, r6, #0x900","str r6, [r0, #0x14]","bx lr"],"what":"New routine, in the empty gap: reads the capture ring's positions as before; if it holds more than 192 frames, moves the read position to leave 96 (older frames are skipped). The ring fills up while the host hasn't started reading yet, and stayed full (8 ms) for the whole stream."},{"group":"Feedback","address":"0x0806526c","old":"00222a48","new":"7af068fe","what":"Playback stream start (SET_INTERFACE to alt 1, where the firmware already resets the feedback to 48 kHz and the window's sums): \"movs r2, #0; ldr r0, =0x2400941c\" becomes a call to the routine at 0x080dff40, which also zeroes the feedback loop's integrator (0x24009418). The official firmware never clears it after boot, so a stall or freeze left it wound up through reconnects and every later stream asked for up to 146 Hz too much."},{"group":"Feedback","address":"0x08065d16","old":"284c2368","new":"7af01df9","what":"Feedback window, the integrator update (\"ldr r4, =0x24009418; ldr r3, [r4]\", then \"add.w r3, r3, r6, asr #3\"): the loads go through the routine at 0x080dff54, which holds the integrator in a window that ends with fewer than 32 frames in the playback ring (the host not sending: a stall, a freeze, a stream left open)."},{"group":"Feedback","address":"0x080dff40","old":"000000000000000000000000000000000000","new":"49f21840c2f200400022026000f104007047","code":["movw r0, #0x9418","movt r0, #0x2400","movs r2, #0","str r2, [r0]","add.w r0, r0, #4","bx lr"],"what":"New routine: r2 = 0, the integrator = 0, r0 = 0x2400941c (the feedback value), as the code it is called from expects; the flags as \"movs r2, #0\" left them."},{"group":"Feedback","address":"0x080dff54","old":"00000000000000000000000000000000000000000000","new":"49f21844c2f200442368b1f5b07fc8bfa3ebe6037047","code":["movw r4, #0x9418","movt r4, #0x2400","ldr r3, [r4]","cmp.w r1, #0x160","it gt","subgt.w r3, r3, r6, asr #3","bx lr"],"what":"New routine: r4 = the integrator's address, r3 = its value; if the ring's free space (r1, frames) is over 352, r3 less the step (r6 >> 3) that the next instruction adds, so the integrator stays as it was."},{"group":"Feedback","address":"0x08065d1e","old":"b3f5967f","new":"b3f1280f","asm_old":"cmp.w r3, #0x12c","asm_new":"cmp.w r3, #0x28","what":"The feedback loop's integrator limit, upper: 300 becomes 40 (146 Hz becomes 19.5 Hz, 400 ppm, more than a crystal's error). A host that holds less than the ring's target (Linux's low-latency driver at 64 frames) can't fill the ring however much it is asked: the integrator ran to +166 Hz over 90 s, and the extra it asked for drained the host's own buffer into xruns. In a clean run the integrator stays within 20, so the limit doesn't touch it."},{"group":"Feedback","address":"0x08065d24","old":"13f5967f","new":"13f1280f","asm_old":"cmn.w r3, #0x12c","asm_new":"cmn.w r3, #0x28","what":"The same limit, lower: -300 becomes -40."},{"group":"Feedback","address":"0x08065d4c","old":"4ff49671","new":"4ff02801","asm_old":"mov.w r1, #0x12c","asm_new":"mov.w r1, #0x28","what":"The value the integrator is held at above the limit: 300 becomes 40."},{"group":"Feedback","address":"0x08065dbc","old":"d4feffff","new":"d8ffffff","what":"The value it is held at below the limit (a literal, loaded only at 0x08065d2a): -300 becomes -40."},{"group":"Descriptors","address":"0x0808a006","old":"4001","new":"2601","what":"Playback endpoint 0x01: wMaxPacketSize 320 -> 294 (49 frames, the most a packet carries). Less time reserved on a USB 2 hub's transaction translator. The firmware itself accepts up to 1024."},{"group":"Descriptors","address":"0x0808a043","old":"4001","new":"2601","what":"Capture endpoint 0x82: wMaxPacketSize 320 -> 294, the size the firmware already opens it with (0x126 at 0x08065162)."},{"group":"Descriptors","address":"0x0807623c","old":"1301","new":"6001","what":"Device release (bcdDevice) 1.13 -> 1.60, so a host can tell the patched firmware, and each patch build, from the official one."}]}
+</script>
+
+<!-- Patching logic: no DOM here, so tests can run it on its own. -->
+<script id="logic">
+const BB = (() => {
+  const hex = (s) => Uint8Array.from(s.match(/../g).map((b) => parseInt(b, 16)));
+  async function sha256(bytes) {
+    const h = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    return Array.from(h, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  // The file with every patch made (or undone); throws if a site isn't as expected.
+  function apply(data, m, restore) {
+    const base = parseInt(m.base, 16), out = new Uint8Array(data);
+    for (const p of m.patches) {
+      const src = hex(restore ? p.new : p.old), dst = hex(restore ? p.old : p.new);
+      const o = parseInt(p.address, 16) - base;
+      if (o < 0 || o + src.length > out.length) throw new Error("unexpected bytes at " + p.address);
+      for (let i = 0; i < src.length; i++)
+        if (out[o + i] !== src[i]) throw new Error("unexpected bytes at " + p.address);
+      out.set(dst, o);
+    }
+    return out;
+  }
+  // "stock", "patched" or null. Patched: every site patched and, undone, exactly the official file.
+  async function identify(data, m) {
+    if (data.length !== m.size) return null;
+    if (await sha256(data) === m.stock_sha256) return "stock";
+    try {
+      if (await sha256(apply(data, m, true)) === m.stock_sha256) return "patched";
+    } catch (e) { /* not ours */ }
+    return null;
+  }
+  // Patch or restore, then check the result both ways; throws if anything doesn't hold.
+  async function convert(data, m, restore) {
+    const kind = await identify(data, m);
+    if (kind === null) throw new Error("not the official " + m.firmware + " BLUEBOX.BIN, nor this patch's output");
+    if (restore !== (kind === "patched")) throw new Error("the file is already " + (kind === "stock" ? "official" : "patched"));
+    const out = apply(data, m, restore);
+    const ok = restore ? (await sha256(out)) === m.stock_sha256 : (await identify(out, m)) === "patched";
+    if (!ok || out.length !== m.size) throw new Error("output integrity check failed");
+    return out;
+  }
+  return { sha256, apply, identify, convert };
+})();
+if (typeof module !== "undefined") module.exports = BB;
+</script>
+
+<script>
+(() => {
+  const m = JSON.parse(document.getElementById("manifest").textContent);
+  const $ = (id) => document.getElementById(id);
+  const label = m.firmware.replace(/ [^ ]+$/, " ");
+  $("sub").textContent = "For the " + m.firmware + ". Halves the two USB audio buffers inside the bluebox " +
+    "(about 4 ms less round trip); the patched bluebox shows " + m.shows + ". Patch version " + m.version + ".";
+  for (const p of m.patches) {
+    const tr = document.createElement("tr");
+    for (const t of [p.address, p.group, p.what]) {
+      const td = document.createElement("td");
+      if (t === p.address) { const c = document.createElement("code"); c.textContent = t; td.append(c); }
+      else td.textContent = t;
+      tr.append(td);
+    }
+    $("changes").append(tr);
+  }
+
+  let current = null;
+  function status(text, cls) { $("status").textContent = text; $("status").className = cls || ""; }
+
+  async function load(file) {
+    $("go").hidden = true; $("detail").textContent = ""; current = null;
+    status("Checking " + file.name + "…");
+    const data = new Uint8Array(await file.arrayBuffer());
+    const kind = await BB.identify(data, m);
+    $("detail").textContent = "sha256 " + await BB.sha256(data);
+    if (kind === null) {
+      status("Not the official " + m.firmware + " BLUEBOX.BIN, nor this patch's output. Refused.", "bad");
+      return;
+    }
+    current = { data, restore: kind === "patched" };
+    if (kind === "stock") {
+      status("Official " + m.firmware + ": ready to patch.", "ok");
+      $("go").textContent = "Patch and download BLUEBOX.BIN";
+    } else {
+      status(label + m.shows + " (this patch): ready to restore the official " + m.firmware + ".", "ok");
+      $("go").textContent = "Restore the official file and download it";
+    }
+    $("go").hidden = false;
+  }
+
+  $("go").addEventListener("click", async () => {
+    if (!current) return;
+    try {
+      const out = await BB.convert(current.data, m, current.restore);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([out], { type: "application/octet-stream" }));
+      a.download = "BLUEBOX.BIN";
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      status((current.restore ? "Restored the official file" : "Patched: the bluebox will show " + m.shows) +
+        ". Checked both ways before the download.", "ok");
+      $("detail").textContent = "sha256 " + await BB.sha256(out);
+    } catch (e) {
+      status("Nothing written: " + e.message + ".", "bad");
+    }
+  });
+
+  $("file").addEventListener("change", (e) => e.target.files[0] && load(e.target.files[0]));
+  const drop = $("drop");
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault(); drop.classList.remove("over");
+    if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]);
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,161 @@
+# bluebox 4 sends firmware (work in progress)
+
+A second unofficial firmware for the **1010music bluebox desktop, firmware 1.5.2**, built on the USB
+latency patch from [1010Bluebox-patching-dev](https://github.com/sydilaxe/1010Bluebox-patching-dev)
+(this repository starts from its main at 927c331, patch 1.1.4). It adds routing:
+
+- **Split cue:** CUE Mode Mono puts the CUE sends on the PHONES left channel and a new per-track CUE B
+  send on the right, the way OUT 2 Mode Mono splits OUT2 and OUT3.
+- **USB send:** a stereo USB bus with its own per-track send, picked as a fourth USB Send choice
+  instead of mirroring MAIN, CUE or OUT2.
+- **USB return as an input:** USB becomes its own source in the track input grid, so no analog input
+  is taken over.
+
+Nothing here is built yet beyond the latency patch: see the pull requests. The rest of this README is
+the latency patch's, as it was when copied.
+
+---
+
+# bluebox USB latency patch
+
+An unofficial firmware patch for the **1010music bluebox desktop, firmware 1.5.2**, that lowers its USB
+audio latency (up to ~8 ms less round trip) and makes it easier to schedule behind a USB 2 hub. Nothing
+else changes. The patched bluebox shows **1.5.3u** on its screens and reports itself as release 1.60.
+
+> [!WARNING]
+> Not made, endorsed or supported by 1010music. Keep a copy of your original `BLUEBOX.BIN` and back up
+> your projects. **Not yet tested on a bluebox:** it was read from the firmware and checked by
+> disassembly and tests. Test it as in [docs/testing.md](docs/testing.md) before you rely on it.
+
+## What it does
+
+The bluebox keeps one 8 ms ring each way between USB and its audio engine.
+
+- **Playback:** when the computer starts a stream, the firmware fills the ring halfway, 4 ms of
+  silence, and its clock control holds it there. The patch makes that **3 ms** (144 frames; 1.1.0 to
+  1.1.2 made it 2 ms, see 1.1.3 below).
+- **Capture:** the firmware keeps recording into its ring from the moment the stream is selected, but
+  the computer only starts reading a little later. By then the ring is full, and it **stays full, 8 ms,
+  for the whole stream**: the computer reads exactly as fast as the bluebox records. The patch skips the
+  backlog the first time the computer reads: the ring is held at **2 ms** from then on.
+- **Descriptors:** both audio endpoints declare 294 bytes, the most a packet ever carries, instead of
+  320, so a USB 2 hub's scheduler reserves less time for them. The device release (`bcdDevice`) reads
+  1.60, so a host can tell this firmware from the official one (1.13). Each patch build gets its own
+  number: 1.53 was 1.1.0, 1.54 was 1.1.1, 1.56 was 1.1.2, 1.58 was 1.1.3, 1.60 is 1.1.4.
+- **Feedback (1.1.2):** the loop that sets how fast the computer sends keeps a running correction
+  (its integrator) that the official firmware never clears after power-on. A stall or a freeze with the
+  stream left open winds it up to its limit, +146 Hz, and every later stream, even after reconnecting,
+  asks for too much until it wears off (about 20 s of over-feeding, and linked streams running dry about
+  once a second). 1.1.2 clears it whenever a playback stream starts, and holds it while the ring is
+  nearly empty (under 32 frames: the computer not sending), so it can't wind up.
+- **Playback cushion (1.1.3):** at 2 ms the ring dipped to ~27 frames between packets, less than one
+  packet (48 frames), so each packet the computer skipped played 1 ms of silence: a click, even in a run
+  with no xruns. A Brick at 64-frame buffers on the low-latency driver skips one about every 0.5 s. 1.1.3
+  holds the ring at 3 ms, 144 frames, so a skipped packet is absorbed: 1 ms more output latency.
+- **Feedback limit (1.1.4):** a host that holds less audio than that (the low-latency driver at 64
+  frames) can't fill the ring however much it is asked, and the integrator climbed to +166 Hz over a
+  run, draining the host's own buffer into xruns. 1.1.4 limits it to ±19.5 Hz (400 ppm, more than any
+  crystal's error). Clean runs never reach the limit.
+
+| Inside the bluebox | Official 1.5.2 | 1.5.3u 1.0 | 1.5.3u 1.1 |
+|---|---|---|---|
+| Playback buffer | 4 ms | 2 ms | 2 ms (3 ms from 1.1.3) |
+| Capture buffer | up to 8 ms | up to 8 ms | 2 ms |
+| Audio engine (32-frame blocks, in and out) | ~1.3 ms | ~1.3 ms | ~1.3 ms |
+
+Measured on a TrimUI Brick (built-in Linux driver, `hw:` linked, behind a USB 2 hub), the round trip
+less the host's buffers went from 9–15 ms (official) to 7–14 ms with 1.0: the playback half. 1.1 adds the
+capture half; not yet measured.
+
+Every change, with its address and its old and new bytes, is in [patches.json](patches.json): 8
+instructions, 5 descriptor and data bytes, and 36 bytes of new code (the capture routine) with the
+version text, both in empty flash. Why each change is safe: [docs/firmware-notes.md](docs/firmware-notes.md).
+
+It helps any computer, Mac, PC, iPad or Linux; it was made for a TrimUI Brick (Linux) as the host.
+
+## Patch your firmware
+
+You need the official desktop 1.5.2 `BLUEBOX.BIN`, from 1010music. It is never included here.
+
+**In your browser:** open [patcher.html](patcher.html) (download it, or the whole repository, and open it
+in any modern browser). Drop your `BLUEBOX.BIN` on it and press **Patch and download**. Nothing is
+uploaded.
+
+**On the command line** (Python 3, nothing to install):
+
+```sh
+python3 patch_bluebox.py BLUEBOX.BIN --check
+python3 patch_bluebox.py BLUEBOX.BIN --output patched/BLUEBOX.BIN
+```
+
+Then install the new `BLUEBOX.BIN` the same way as an official update. The start-up and TOOLS screens
+read **1.5.3u**.
+
+Only the official 1.5.2 file is accepted, by its SHA-256 (`38a7944c…22607126`). Other versions, the
+bluebox Euro's firmware and already-modified files are refused. The output is checked both ways before
+it's written.
+
+## Go back
+
+Drop the patched file on the same page (it offers **Restore**), or:
+
+```sh
+python3 patch_bluebox.py patched/BLUEBOX.BIN --restore --output original/BLUEBOX.BIN
+```
+
+You get the official 1.5.2 file back, byte for byte.
+
+## Add-on: metrics
+
+An optional extra on top of the patch: counters inside the bluebox (buffer fills, dropped and missed
+packets, engine load and stalls), which the host reads over USB while audio runs, with
+[host/bbstat.c](host/bbstat.c). It costs well under 0.1 % of the bluebox's processor.
+
+```sh
+python3 patch_bluebox.py BLUEBOX.BIN --addon metrics --output metrics/BLUEBOX.BIN
+python3 patch_bluebox.py metrics/BLUEBOX.BIN --output patched/BLUEBOX.BIN      # take it off again
+```
+
+The bluebox reports release 1.61 with it, 1.60 without. Taking it off gives the patched file back byte
+for byte, and `--restore` still goes all the way to the official file. Details:
+[docs/metrics.md](docs/metrics.md).
+
+## Stability
+
+- **The risk:** each direction keeps 2 ms of slack instead of 4. A computer that stops sending audio
+  for more than about 2 ms causes a click where the official firmware would have coped. A USB host
+  queues its packets ahead, so that takes two missed milliseconds in a row. 2 ms is still two full USB
+  packets, or three of the bluebox's engine blocks, of margin.
+- **What doesn't change:** the buffers' size, the clock, the clock control's maths, MIDI, the mixer,
+  recording, the SD card, the USB descriptors other than the two packet sizes and the release number.
+- **A Windows PC** sees a new release number and may set the bluebox up again once, as for a new device.
+- **Capture:** the routine only acts when the ring holds more than 4 ms, which doesn't happen in a
+  running stream (it hovers around 2 ms). It skips the backlog once at the start. If a recording-only
+  stream drifts (the official firmware has nothing steering capture alone), it now skips 2 ms once in a
+  long while instead of overflowing.
+
+## For developers
+
+| | |
+|---|---|
+| [patches.json](patches.json) | the patch, the one source: both patchers read it |
+| [patch_bluebox.py](patch_bluebox.py) | the command-line patcher |
+| [patcher.html](patcher.html) | the browser patcher: one file, its table copied in by `tools/build_html.py` |
+| [docs/firmware-notes.md](docs/firmware-notes.md) | the USB audio path in the firmware, with addresses |
+| [docs/testing.md](docs/testing.md) | testing on a bluebox |
+| [addons/](addons) | add-ons on top of the patch: [metrics](docs/metrics.md) |
+| [host/bbstat.c](host/bbstat.c) | reads the metrics on Linux (the Brick) |
+| `tools/` | reading the firmware: `usb_descriptors.py`, `disasm.py`, `refs.py`, `strings.py` (the disassembler needs `pip install capstone`); `metrics_asm.py` assembles the metrics add-on (keystone) |
+| `tests/` | the tests (below) |
+
+```sh
+pip install -r requirements-dev.txt
+python3 -m unittest discover -s tests -v          # tables, encodings, every added routine emulated, patcher, bbstat
+node tests/test_browser.cjs                       # the page's own logic, same cases
+BLUEBOX_BIN=/path/to/official/BLUEBOX.BIN python3 -m unittest discover -s tests -v
+BLUEBOX_BIN=/path/to/official/BLUEBOX.BIN node tests/test_browser.cjs
+BLUEBOX_BIN=/path/to/official/BLUEBOX.BIN node tests/test_page.cjs   # the page in Chromium (Playwright)
+```
+
+CI runs everything that doesn't need the firmware. After changing `patches.json`, run
+`python3 tools/build_html.py`. **Never commit a firmware image**, original or patched: `*.BIN` is ignored.
