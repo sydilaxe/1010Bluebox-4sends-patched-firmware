@@ -27,8 +27,8 @@ COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", 
 M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_hook"])
 M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
-VERSION = "0.2.1"
-BCD = "1.71"
+VERSION = "0.2.2"
+BCD = "1.72"
 ID_CUEB, ID_CUE_MODE = 0x1D9, 0x1DA
 ROWS = 0x0814AE70           # MAIN's settings rows (u16 ids, zero-terminated)
 SENDS = 0x0814B7E8          # the MIXER sends page's index -> setting id table
@@ -158,10 +158,22 @@ def addon(m7, m4, built_with):
          "asm_old": "bhs.w #0x812ddfc", "asm_new": "bhs.w #%#x" % s4["rt_fader_hook"],
          "what": "A MIXER fader's styling, for setting ids the page doesn't style (0x174 and up): CUE B's "
                  "faders get CUE's colour, then the function returns as before."},
-        {"group": "Version", "address": "0x0807623c", "old": "6001", "new": "7101",
-         "what": "Device release (bcdDevice) 1.60 -> 1.71: routing 0.2.1 (0.2.0 was 1.70). Removing the add-on gives 1.60 back."},
+        {"group": "Version", "address": "0x0807623c", "old": "6001", "new": "7201",
+         "what": "Device release (bcdDevice) 1.60 -> 1.72: routing 0.2.2 (0.2.0 was 1.70, 0.2.1 1.71). Removing the add-on gives 1.60 back."},
         {"group": "Version", "address": "0x080dff00", "old": "312e352e33750000", "new": "312e352e33720000",
          "what": "The version the screens show, the patch's \"1.5.3u\", becomes \"1.5.3r\"."},
+        {"group": "Split cue screens", "address": "0x0814af94", "old": "997e1208",
+         "new": h(struct.pack("<I", s4["rt_knob_event"] | 1)),
+         "what": "The knob widgets' vtable, event handler: rt_knob_event runs the official 0x08127e98, then "
+                 "in CUE Mode Mono a tap on the TRACK page's CUE knob flips it between CUE and CUE2."},
+    ] + [
+        {"group": "Split cue screens", "address": "%#010x" % at, "old": old,
+         "new": h(bl(at, s4["rt_track_id_" + reg])),
+         "asm_old": "movw %s, #0x15d" % reg, "asm_new": "bl #%#x" % s4["rt_track_id_" + reg],
+         "what": "TRACK page refresh, the CUE knob's setting id: CUE2 while the knob shows it in Mono, else "
+                 "CUE, as before."}
+        for at, reg, old in ((0x08132AC8, "r3", "40f25d13"), (0x08132AEA, "r1", "40f25d11"),
+                             (0x08132AFC, "r2", "40f25d12"))
     ]
     return {
         "name": "routing",
@@ -173,8 +185,8 @@ def addon(m7, m4, built_with):
         "built_with": built_with,
         "description": "Split cue: CUE Mode Mono (MAIN -> B) makes the PHONES jack two mono sends, the CUE bus "
                        "on the left and a new per-track CUE B send on the right, like OUT 2 Mode Mono. On the "
-                       "MIXER sends page, press CUE twice for CUE B. Both save with the project. Layout and "
-                       "hooks: docs/routing.md.",
+                       "MIXER sends page, press CUE twice for CUE2; on the TRACK page, tap the CUE knob. Both save "
+                       "with the project. Layout and hooks: docs/routing.md.",
         "patches": patches,
     }
 

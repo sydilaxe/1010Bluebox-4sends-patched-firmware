@@ -387,7 +387,7 @@ class Screens(unittest.TestCase):
         e.uc.mem_map(0x30000000, 0x40000)
         self.calls = []
         for name, at in (("select", 0x0812E2E0), ("label", 0x0813820C), ("lit", 0x08138220),
-                         ("colour", 0x0812D708)):
+                         ("colour", 0x0812D708), ("knob_event", 0x08127E98), ("knob_show", 0x08127B84)):
             e.uc.hook_add(unicorn.UC_HOOK_CODE, self.recorder(name), begin=at, end=at)
 
     def recorder(self, name):
@@ -396,7 +396,10 @@ class Screens(unittest.TestCase):
             r0, r1 = e.reg("r0"), e.reg("r1")
             if name == "label":
                 r1 = bytes(uc.mem_read(r1, 16)).split(b"\0")[0].decode()
-            self.calls.append((name, r0, r1))
+            if name == "knob_show":
+                self.calls.append((name, r0, r1, e.reg("r2"), e.reg("r3")))
+            else:
+                self.calls.append((name, r0, r1))
             if name == "select":                                 # as the page does: remember the index
                 mode = e.r32(PAGE + 0xD26C)
                 e.w32(PAGE + 0xD270 + 4 * mode, r1)
@@ -530,6 +533,72 @@ class Screens(unittest.TestCase):
         e.run(0x0812DF98, 0x0812DDFC)
         return fader
 
+    # the TRACK page ------------------------------------------------------------------------------
+
+    ROOT = 0x31000000           # the interface's pages (the firmware keeps the pointer at 0x3000d9fc)
+    KNOB = ROOT + 0x2AE18 + 0xD6A8
+
+    def track(self, mono, shows):
+        e = self.e
+        e.uc.mem_map(self.ROOT, 0x50000)
+        e.w32(0x3000D9FC, self.ROOT)
+        self.cue_mode(mono)
+        e.uc.mem_write(self.KNOB + 0x32, struct.pack("<H", 2))       # track 3's
+        e.uc.mem_write(self.KNOB + 0x94, struct.pack("<H", shows))
+        # track 3's settings: CUE 500, CUE B 640
+        entries = 0x30031000
+        e.uc.mem_write(entries, struct.pack("<HxxiHxxi", 0x15D, 500, ID_CUEB, 640))
+        e.uc.mem_write(SETTINGS + 0xC08 + 2 * 0x30, struct.pack("<IIBxHH", 0, entries, 1, 2, 0x44))
+        self.calls = []
+
+    def test_track_refresh_keeps_what_the_knob_shows(self):
+        e = self.e
+        for mono, shows, want in ((1, ID_CUEB, ID_CUEB), (0, ID_CUEB, 0x15D), (1, 0x15D, 0x15D)):
+            if mono == 1 and shows == ID_CUEB:
+                self.track(mono, shows)
+            else:
+                self.cue_mode(mono)
+                e.uc.mem_write(self.KNOB + 0x94, struct.pack("<H", shows))
+            for site, reg in ((0x08132AC8, "r3"), (0x08132AEA, "r1"), (0x08132AFC, "r2")):
+                keep = {r: 0x1000 + i for i, r in enumerate(("r0", "r1", "r2", "r3", "r4", "r12"))}
+                for r, v in keep.items():
+                    e.reg(r, v)
+                sp = e.reg("sp")
+                e.run(site, site + 4)
+                keep[reg] = want
+                self.assertEqual({r: e.reg(r) for r in keep}, keep, (mono, hex(shows), site))
+                self.assertEqual(e.reg("sp"), sp)              # lr: the refresh doesn't use it there
+
+    def knob_event(self, knob, kind, value, touching=1, drag=0):
+        e = self.e
+        e.uc.mem_write(knob + 0x2D4, bytes([touching]))
+        e.w32(knob + 0x2D8, drag)
+        ev = 0x30032000
+        e.uc.mem_write(ev, struct.pack("<H10xi", kind, value))
+        self.calls = []
+        e.call(SYM4["rt_knob_event"], knob, ev)
+
+    def test_tap_on_track_cue_knob_flips_it(self):
+        self.track(1, 0x15D)
+        self.knob_event(self.KNOB, 0x168, 0)
+        self.assertEqual(self.calls, [("knob_event", self.KNOB, 0x30032000), ("knob_show", self.KNOB, ID_CUEB, 640, 1)])
+        self.e.uc.mem_write(self.KNOB + 0x94, struct.pack("<H", ID_CUEB))
+        self.knob_event(self.KNOB, 0x168, 0)
+        self.assertEqual(self.calls[1], ("knob_show", self.KNOB, 0x15D, 500, 1))
+
+    def test_no_flip_otherwise(self):
+        self.track(1, 0x15D)
+        other = self.KNOB - 0x3D0
+        for knob, kind, value, touching, drag in ((self.KNOB, 0x168, 0, 1, 7),      # turned
+                                                  (self.KNOB, 0x168, 1, 0, 0),      # touch down
+                                                  (self.KNOB, 0x167, 3, 1, 0),      # a turn
+                                                  (other, 0x168, 0, 1, 0)):         # another knob
+            self.knob_event(knob, kind, value, touching, drag)
+            self.assertEqual([c[0] for c in self.calls], ["knob_event"], (hex(knob), kind, value, drag))
+        self.cue_mode(0)                                         # Stereo
+        self.knob_event(self.KNOB, 0x168, 0)
+        self.assertEqual([c[0] for c in self.calls], ["knob_event"])
+
     def test_cue_b_faders_get_cues_colour(self):
         fader = self.fader(ID_CUEB)
         self.assertEqual(self.calls, [("colour", fader, 2)])
@@ -552,12 +621,12 @@ class RealFirmware(unittest.TestCase):
                          pb.build(self.data, M, ADDONS, "patched", "metrics"))
 
     def test_bcd_device_and_version(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0171)
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0172)
         self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF06 - BASE], b"1.5.3r")
 
     def test_hooks_replace_what_the_official_file_holds(self):
         hooks = [p for p in RT["patches"] if "asm_old" in p or p["group"] == "Split cue screens"]
-        self.assertEqual(len(hooks), 12)
+        self.assertEqual(len(hooks), 16)
         for p in hooks:
             a = int(p["address"], 16) - BASE
             old = bytes.fromhex(p["old"])

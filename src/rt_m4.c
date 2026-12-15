@@ -13,8 +13,12 @@
  * CUE B (the button reads "CUE2"); pressing it again goes back to CUE. The page keeps CUE B as its
  * sends index 6, which the sends table (0x0814b7e8) maps to 0x1d9.
  *
+ * On the TRACK page, in CUE Mode Mono, a tap on the CUE knob (touch and release without turning it)
+ * flips that knob between CUE and CUE2. The knob's own setting id is the state: the page's refresh
+ * keeps whichever of the two the knob shows, and shows CUE again in Stereo.
+ *
  * Firmware routines are called at their addresses; docs/routing.md lists them. No state of its own:
- * everything is read from the firmware's settings and the page object.
+ * everything is read from the firmware's settings, the page objects and the knob.
  */
 #include <stdint.h>
 
@@ -32,6 +36,19 @@
 #define mixer_select FW(void (*)(uint8_t *, unsigned), 0x0812e2e0u)
 #define button_label FW(void (*)(void *, const char *), 0x0813820cu)
 #define button_lit  FW(void (*)(void *, unsigned), 0x08138220u)
+#define knob_event  FW(int (*)(uint8_t *, const uint16_t *), 0x08127e98u)
+#define knob_show   FW(void (*)(uint8_t *, unsigned, int, int), 0x08127b84u)
+
+#define ID_CUE 0x15du
+#define UI_ROOT (*(uint8_t *volatile *)0x3000d9fcu)   /* the interface's pages, one allocation */
+#define TRACK_PAGE 0x2ae18u           /* the TRACK page in it */
+#define TRACK_CUE_KNOB 0xd6a8u        /* the TRACK page's CUE knob */
+/* knob widget */
+#define KNOB_CHANNEL 0x32u            /* u16: the track it edits */
+#define KNOB_ID 0x94u                 /* u16: the setting it shows */
+#define KNOB_TOUCHING 0x2d4u          /* u8 */
+#define KNOB_DRAG 0x2d8u              /* i32: how far this touch has turned it */
+#define EV_TOUCH 0x168u               /* knob event: +0xc 1 touch, 0 release */
 
 /* MIXER page object */
 #define PAGE_MODE 0xd26cu             /* 0: Vol/Gain/Solo/Mute/Rec, 1: the sends */
@@ -121,3 +138,51 @@ __attribute__((naked)) void rt_fader_hook(void)
         "bx r3\n"
         ".ltorg\n");
 }
+
+static uint8_t *track_cue_knob(void)
+{
+    uint8_t *root = UI_ROOT;
+    return root ? root + TRACK_PAGE + TRACK_CUE_KNOB : 0;
+}
+
+/* The id the TRACK page's CUE knob shows: CUE2 if it shows it now and CUE Mode is Mono, else CUE. */
+unsigned rt_track_cue_id(void)
+{
+    uint8_t *k = track_cue_knob();
+    if (k && *(uint16_t *)(k + KNOB_ID) == ID_CUEB && cue_mono())
+        return ID_CUEB;
+    return ID_CUE;
+}
+
+/* The knob widgets' event handler (their vtable, 0x0814af94): as before, then a tap on the TRACK
+ * page's CUE knob in Mono flips it between CUE and CUE2. */
+int rt_knob_event(uint8_t *knob, const uint16_t *ev)
+{
+    int tap = ev[0] == EV_TOUCH && *(const int32_t *)(ev + 6) == 0 && knob[KNOB_TOUCHING]
+              && *(int32_t *)(knob + KNOB_DRAG) == 0;
+    int r = knob_event(knob, ev);
+    if (tap && knob == track_cue_knob() && cue_mono()) {
+        uint16_t ch = *(uint16_t *)(knob + KNOB_CHANNEL);
+        uint16_t id = *(uint16_t *)(knob + KNOB_ID) == ID_CUEB ? ID_CUE : ID_CUEB;
+        int v = 0;
+        get_setting(SETTINGS, &ch, &id, &v);
+        knob_show(knob, id, v, 1);
+    }
+    return r;
+}
+
+/* In the TRACK page's refresh (0x08132900), in place of the three "movw rN, #0x15d" for the CUE knob:
+ * the id it shows, in the same register, every other register kept. */
+#define TRACK_ID_HOOK(reg, saved)                       \
+    __attribute__((naked)) void rt_track_id_##reg(void) \
+    {                                                   \
+        __asm volatile(                                 \
+            "push {" saved ", r12, lr}\n"               \
+            "bl rt_track_cue_id\n"                      \
+            "mov " #reg ", r0\n"                        \
+            "pop {" saved ", r12, lr}\n"                \
+            "bx lr\n");                                 \
+    }
+TRACK_ID_HOOK(r3, "r0, r1, r2, r4")
+TRACK_ID_HOOK(r1, "r0, r2, r3, r4")
+TRACK_ID_HOOK(r2, "r0, r1, r3, r4")
