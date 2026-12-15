@@ -1,0 +1,197 @@
+/* Routing add-on, audio core (M7): split cue.
+ *
+ * CUE Mode Mono (parameter 0x2c1, global target 0x18) makes the PHONES jack two mono sends, the way
+ * OUT 2 Mode Mono splits OUT2 and OUT3: left = the CUE bus summed to mono, right = a new per-track
+ * CUE B send (parameter 0x2c0, targets 0-11) summed to mono. Both go through the PHONES level.
+ * CUE Mode Stereo (the default) and Phones Src = MAIN leave the phones exactly as stock.
+ *
+ * Three hooks (docs/routing.md has the addresses and what each replaces):
+ * - rt_mix_hook: in the mixer's process, after the channel-strip loop. Reads this block's events,
+ *   then adds every strip into the CUE B bus with its own pre- and post-fader send records, which
+ *   follow the strip's stock CUE sends' pre/post switch.
+ * - rt_out: the output node's process (its vtable entry), to know where the node is: its phones
+ *   level stage and its Phones Src = MAIN flag.
+ * - rt_phones_hook: where the final stage copies the phones bus's right channel to the codec buffer.
+ *   Builds both mono channels there.
+ *
+ * Firmware routines are called at their addresses; the structures are the firmware's own
+ * (docs/routing.md). Nothing here allocates: the state lives at RT_STATE, RAM no firmware code uses.
+ */
+#include <stdint.h>
+
+#define RT_STATE 0x2404C400u
+#define RT_MAGIC 0x31545234u          /* "4RT1" */
+#define ID_CUEB 0x2c0u                /* per track, targets 0-11, the same units as CUE (0x15d) */
+#define ID_CUE_MODE 0x2c1u            /* global, target 0x18: 0 Stereo, 1 Mono */
+#define T_GLOBAL 0x18u
+#define EV_PARAM 0x39u
+#define TRACKS 12
+#define MAXF 64                       /* frames a block; the engine runs 32 */
+#define PORT_PHONES 0x0fu
+
+/* A send: +0 on, +4 level (linear), +8 value as set, +0xc idle, +0x10 gain now, +0x14 target. */
+struct send {uint8_t on, pad[3]; float level, value; uint8_t idle, pad2[3]; float gain, target;};
+/* A bus: +0 capacity, +4 frames (0: capacity), +8/+0xc left/right, +0x10 silent, +0x11 written. */
+struct bus {uint32_t cap, frames; float *l, *r; uint8_t silent, written, pad[2];};
+struct event {uint8_t type, pad[7]; uint32_t target; uint16_t id, pad2; int32_t value; uint32_t pad3;};
+/* An output level stage: +0xc idle (silent), +0x10 gain now, +0x14 target. */
+struct level {uint8_t pad[0xc]; uint8_t idle, pad2[3]; float gain, target;};
+
+struct rt_state {
+    uint32_t magic;
+    uint32_t cue_mode;            /* 1: Mono */
+    uint8_t *out;                 /* the output node */
+    uint32_t fresh;               /* the CUE B bus holds a block the phones haven't used */
+    struct bus cueb;
+    uint32_t pad;
+    struct send pre[TRACKS], post[TRACKS];
+    float bl[MAXF], br[MAXF];
+};
+_Static_assert(sizeof(struct send) == 0x18, "send record");
+_Static_assert(sizeof(struct bus) == 0x14, "bus");
+_Static_assert(sizeof(struct event) == 0x18, "event");
+_Static_assert(sizeof(struct rt_state) <= 0x800, "state fits its RAM");
+
+#define FW(type, addr) ((type)((addr) | 1u))
+#define bus_at      FW(struct bus *(*)(void *, unsigned), 0x0805331cu)
+#define queue_of    FW(void *(*)(void *, unsigned), 0x080532d4u)
+#define queue_next  FW(int (*)(void *, unsigned, struct event *), 0x0804e1b8u)
+#define send_add    FW(void (*)(struct send *, struct bus *, struct bus *), 0x08052198u)
+#define send_set    FW(void (*)(struct send *, float), 0x0805211cu)
+#define send_curve  FW(float (*)(float), 0x08056830u)
+#define bus_reset   FW(void (*)(struct bus *), 0x0804cd34u)
+#define bus_size    FW(void (*)(struct bus *, unsigned), 0x0804cd28u)
+#define bus_frames  FW(unsigned (*)(struct bus *), 0x0804cd40u)
+#define fcopy       FW(void (*)(const float *, unsigned, float *), 0x08055c5cu)
+#define out_process FW(unsigned (*)(uint8_t *, void *), 0x0804e21cu)
+
+#define MIX_STRIPS 0xe68u             /* mixer: strip count */
+#define MIX_STRIP0 0x20u
+#define STRIP_SIZE 0x130u
+#define STRIP_POST 0x14u              /* strip: its post-fader bus */
+#define STRIP_CUE_PRE 0xa0u           /* strip: stock CUE sends */
+#define STRIP_CUE_POST 0xb8u
+#define OUT_PHONES_LEVEL 0x8cu        /* output node: phones level stage */
+#define OUT_PHONES_MAIN 0x88u         /* output node: Phones Src = MAIN */
+
+static struct rt_state *state(void)
+{
+    struct rt_state *s = (struct rt_state *)RT_STATE;
+    if (s->magic != RT_MAGIC) {
+        uint32_t *w = (uint32_t *)s;
+        for (unsigned i = 0; i < sizeof *s / 4; i++)
+            w[i] = 0;
+        for (unsigned i = 0; i < TRACKS; i++)
+            s->pre[i].idle = s->post[i].idle = 1;
+        s->cueb.cap = MAXF;
+        s->cueb.l = s->bl;
+        s->cueb.r = s->br;
+        s->cueb.silent = 1;
+        s->magic = RT_MAGIC;
+    }
+    return s;
+}
+
+/* The stock CUE send's pre/post switch, copied to ours: on, its target is our level; off, 0. */
+static void follow(struct send *ours, const struct send *stock)
+{
+    if (ours->on != stock->on) {
+        ours->on = stock->on;
+        ours->target = ours->on ? ours->level : 0.f;
+        ours->idle = 0;
+    }
+}
+
+void rt_event(struct rt_state *s, const struct event *e)
+{
+    if (e->type != EV_PARAM)
+        return;
+    if (e->id == ID_CUEB && e->target < TRACKS) {
+        /* as the mixer sets CUE (0x15d): value / 1000 through the send curve, both records */
+        float v = send_curve((float)e->value * 0.001f);
+        send_set(&s->pre[e->target], v);
+        send_set(&s->post[e->target], v);
+    } else if (e->id == ID_CUE_MODE && e->target == T_GLOBAL) {
+        s->cue_mode = e->value != 0;
+    }
+}
+
+void rt_mix(uint8_t *mixer, void *ctx)
+{
+    struct rt_state *s = state();
+    struct event e;
+    void *q = queue_of(ctx, *(uint32_t *)(mixer + 0x18));
+    for (unsigned i = 0; queue_next(q, i, &e); i++)
+        rt_event(s, &e);
+    q = queue_of(ctx, T_GLOBAL);
+    for (unsigned i = 0; queue_next(q, i, &e); i++)
+        rt_event(s, &e);
+
+    unsigned n = bus_frames(bus_at(ctx, PORT_PHONES));
+    if (n > MAXF)
+        n = MAXF;
+    bus_reset(&s->cueb);
+    bus_size(&s->cueb, n);
+    s->fresh = 1;
+    if (!s->cue_mode)
+        return;
+    int count = *(int *)(mixer + MIX_STRIPS);
+    if (count > TRACKS)
+        count = TRACKS;
+    for (int i = 0; i < count; i++) {
+        uint8_t *strip = mixer + MIX_STRIP0 + (unsigned)i * STRIP_SIZE;
+        if (!strip[6] && !strip[0xa])      /* no input selected: the mixer skips the strip too */
+            continue;
+        follow(&s->pre[i], (const struct send *)(strip + STRIP_CUE_PRE));
+        follow(&s->post[i], (const struct send *)(strip + STRIP_CUE_POST));
+        send_add(&s->pre[i], bus_at(ctx, (unsigned)i), &s->cueb);
+        send_add(&s->post[i], (struct bus *)(strip + STRIP_POST), &s->cueb);
+    }
+}
+
+unsigned rt_out(uint8_t *node, void *ctx)
+{
+    state()->out = node;
+    return out_process(node, ctx);
+}
+
+/* In place of the final stage's copy of the phones bus's right channel (r0 source, r1 frames,
+ * r2 the codec's right buffer; out = the stage's buffer table, whose first word is the left). */
+void rt_phones(const float *src, unsigned n, float *dst, float *const *out)
+{
+    fcopy(src, n, dst);
+    struct rt_state *s = state();
+    if (!s->cue_mode || !s->out || s->out[OUT_PHONES_MAIN])
+        return;
+    float *left = out[0];
+    for (unsigned k = 0; k < n; k++)
+        left[k] = 0.5f * (left[k] + src[k]);
+    const struct level *lv = (const struct level *)(s->out + OUT_PHONES_LEVEL);
+    float g = lv->idle ? 0.f : 0.5f * lv->gain;
+    int have = s->fresh && !s->cueb.silent && n <= bus_frames(&s->cueb);
+    for (unsigned k = 0; k < n; k++)
+        dst[k] = have ? g * (s->bl[k] + s->br[k]) : 0.f;
+    s->fresh = 0;
+}
+
+/* At 0x0804fd96, in place of "movs r1, #0xd; mov r0, r7": r6 is the mixer, r7 the context. */
+__attribute__((naked)) void rt_mix_hook(void)
+{
+    __asm volatile(
+        "push {r4, lr}\n"
+        "mov r0, r6\n"
+        "mov r1, r7\n"
+        "bl rt_mix\n"
+        "pop {r4, lr}\n"
+        "movs r1, #0xd\n"
+        "mov r0, r7\n"
+        "bx lr\n");
+}
+
+/* At 0x08051f74, in place of "bl copy": r6 is the final stage's buffer table. */
+__attribute__((naked)) void rt_phones_hook(void)
+{
+    __asm volatile(
+        "mov r3, r6\n"
+        "b rt_phones\n");
+}

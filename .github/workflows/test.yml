@@ -22,6 +22,10 @@ jobs:
           node-version: "22"
       - name: Install capstone, unicorn and keystone
         run: pip install -r requirements-dev.txt
+      - name: The routing add-on matches src/rt_m7.c
+        run: |
+          sudo apt-get install -y -q gcc-arm-none-eabi
+          python3 tools/routing_build.py --check
       - name: Python tests (tables, encodings, emulated routines, patcher, bbstat)
         run: python3 -m unittest discover -s tests -v
       - name: The browser patcher's logic

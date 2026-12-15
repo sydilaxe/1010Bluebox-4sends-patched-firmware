@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Build the routing add-on's code (src/rt_m7.c) and write addons/routing.json.
+
+    sudo apt-get install gcc-arm-none-eabi      # or Arm's own arm-none-eabi toolchain
+    python3 tools/routing_build.py              # shows the symbols and sizes
+    python3 tools/routing_build.py --write      # rewrites addons/routing.json
+    python3 tools/routing_build.py --check      # fails if addons/routing.json differs from a fresh build
+
+Different compiler versions can produce different bytes, so --check is only meaningful with the
+compiler named in addons/routing.json ("built_with"). The emulator tests (tests/test_routing.py)
+check what the code does whatever built it.
+"""
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.path.join(ROOT, "src", "rt_m7.c")
+LD = os.path.join(ROOT, "src", "rt_m7.ld")
+OUT = os.path.join(ROOT, "addons", "routing.json")
+CODE = 0x080D0000
+CC = "arm-none-eabi-gcc"
+CFLAGS = ["-mcpu=cortex-m7", "-mthumb", "-mfloat-abi=hard", "-mfpu=fpv5-d16", "-Os", "-std=c11",
+          "-Wall", "-Wextra", "-Werror", "-ffreestanding", "-fno-builtin",
+          "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections", "-fno-common",
+          "-nostdlib", "-nostartfiles", "-Wl,--gc-sections", "-Wl,-e,rt_mix_hook"]
+
+VERSION = "0.1.0"
+BCD = "1.70"
+
+
+def bl(at, to):
+    """Thumb-2 BL from at to to, as 4 bytes."""
+    off = to - (at + 4)
+    assert -(1 << 24) <= off < (1 << 24) and off % 2 == 0
+    s = (off >> 24) & 1
+    i1, i2 = (off >> 23) & 1, (off >> 22) & 1
+    j1, j2 = (1 - i1) ^ s, (1 - i2) ^ s
+    hi = 0xF000 | (s << 10) | ((off >> 12) & 0x3FF)
+    lo = 0xD000 | (j1 << 13) | (j2 << 11) | ((off >> 1) & 0x7FF)
+    return struct.pack("<HH", hi, lo)
+
+
+def compile_code():
+    with tempfile.TemporaryDirectory() as d:
+        elf = os.path.join(d, "rt.elf")
+        binf = os.path.join(d, "rt.bin")
+        subprocess.run([CC] + CFLAGS + ["-T", LD, "-o", elf, SRC], check=True)
+        subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", "-j", ".text", elf, binf], check=True)
+        with open(binf, "rb") as f:
+            code = f.read()
+        nm = subprocess.run(["arm-none-eabi-nm", elf], check=True, capture_output=True, text=True).stdout
+        syms = {}
+        for line in nm.splitlines():
+            v, kind, name = line.split()
+            if kind in "Tt":
+                syms[name] = int(v, 16)
+        version = subprocess.run([CC, "-dumpversion"], capture_output=True, text=True).stdout.strip()
+    if len(code) % 2:
+        code += b"\0"
+    return code, syms, "%s %s" % (CC, version)
+
+
+def addon(code, syms, built_with):
+    s = syms
+    h = lambda b: b.hex()  # noqa: E731
+    patches = [
+        {"group": "Split cue", "address": "%#010x" % CODE, "old": "00" * len(code), "new": h(code),
+         "symbols": {k: "%#010x" % v for k, v in sorted(s.items(), key=lambda kv: kv[1])},
+         "what": "The routing code (src/rt_m7.c, built by tools/routing_build.py), in the empty gap: the "
+                 "CUE B bus, the phones split and the hooks' entry points. Its state is at 0x2404c400, RAM "
+                 "neither core uses."},
+        {"group": "Split cue", "address": "0x0804fd96", "old": "0d213846", "new": h(bl(0x0804FD96, s["rt_mix_hook"])),
+         "asm_old": "movs r1, #0xd; mov r0, r7", "asm_new": "bl #%#x" % s["rt_mix_hook"],
+         "what": "Mixer process, right after the channel-strip loop: calls rt_mix_hook, which reads this "
+                 "block's CUE B and CUE Mode events, adds each strip into the CUE B bus, then does the two "
+                 "instructions it replaces."},
+        {"group": "Split cue", "address": "0x08051f74", "old": "03f072fe", "new": h(bl(0x08051F74, s["rt_phones_hook"])),
+         "asm_old": "bl #0x8055c5c", "asm_new": "bl #%#x" % s["rt_phones_hook"],
+         "what": "Final output stage, the copy of the phones bus's right channel to the codec: does that copy, "
+                 "then in CUE Mode Mono makes the left channel the cue bus in mono and the right channel CUE B "
+                 "in mono, through the phones level. Stereo and Phones Src MAIN are left as they are."},
+        {"group": "Split cue", "address": "0x0806aa00", "old": "1de20408",
+         "new": h(struct.pack("<I", s["rt_out"] | 1)),
+         "what": "Output node's vtable, process: rt_out notes where the node is (for the phones level and the "
+                 "Phones Src flag), then runs the official 0x0804e21c."},
+        {"group": "Version", "address": "0x0807623c", "old": "6001", "new": "7001",
+         "what": "Device release (bcdDevice) 1.60 -> 1.70: the routing build. Removing the add-on gives 1.60 back."},
+        {"group": "Version", "address": "0x080dff00", "old": "312e352e33750000", "new": "312e352e33720000",
+         "what": "The version the screens show, the patch's \"1.5.3u\", becomes \"1.5.3r\"."},
+    ]
+    return {
+        "name": "routing",
+        "version": VERSION,
+        "title": "Routing: split cue",
+        "needs": {"patch": "bluebox USB latency patch", "version": "1.1.4"},
+        "shows": "1.5.3r",
+        "bcdDevice": BCD,
+        "built_with": built_with,
+        "description": "Split cue: CUE Mode Mono makes the PHONES jack two mono sends, the CUE bus on the left "
+                       "and a new per-track CUE B send on the right, like OUT 2 Mode Mono. Audio core only so far: "
+                       "the screens can't set CUE Mode or CUE B yet. Layout and hooks: docs/routing.md.",
+        "patches": patches,
+    }
+
+
+def render(a):
+    return json.dumps(a, indent=2, ensure_ascii=False) + "\n"
+
+
+def main():
+    code, syms, built_with = compile_code()
+    text = render(addon(code, syms, built_with))
+    if "--check" in sys.argv:
+        with open(OUT) as f:
+            if f.read() != text:
+                sys.exit("addons/routing.json differs from a fresh build (%s)" % built_with)
+        print("addons/routing.json matches a fresh build")
+        return
+    for k, v in sorted(syms.items(), key=lambda kv: kv[1]):
+        print("%#010x %s" % (v, k))
+    print("%d bytes at %#x, %s" % (len(code), CODE, built_with))
+    if "--write" in sys.argv:
+        with open(OUT, "w") as f:
+            f.write(text)
+        print("wrote", os.path.relpath(OUT, ROOT))
+
+
+if __name__ == "__main__":
+    main()
