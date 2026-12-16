@@ -1,13 +1,13 @@
 {
   "name": "routing",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "title": "Routing: split cue",
   "needs": {
     "patch": "bluebox USB latency patch",
     "version": "1.1.4"
   },
-  "shows": "1.5.4r",
-  "bcdDevice": "1.76",
+  "shows": "1.6SU",
+  "bcdDevice": "1.77",
   "built_with": "arm-none-eabi-gcc 13.2.1",
   "description": "Split cue: CUE Mode Mono (MAIN -> B) makes the PHONES jack two mono sends, the CUE bus on the left and a new per-track CUE B send on the right, like OUT 2 Mode Mono. On the MIXER sends page, press CUE twice for CUE2; on the TRACK page, tap the CUE knob. Both save with the project. Layout and hooks: docs/routing.md.",
   "patches": [
@@ -203,15 +203,15 @@
       "group": "Version",
       "address": "0x0807623c",
       "old": "6001",
-      "new": "7601",
-      "what": "Device release (bcdDevice) 1.60 -> 1.76: routing 0.3.0 (0.2.0-0.2.5 were 1.70-1.75). Removing the add-on gives 1.60 back."
+      "new": "7701",
+      "what": "Device release (bcdDevice) 1.60 -> 1.77: routing 0.3.1 (0.2.0-0.3.0 were 1.70-1.76). Removing the add-on gives 1.60 back."
     },
     {
       "group": "Version",
       "address": "0x080dff00",
       "old": "312e352e33750000",
-      "new": "312e352e34720000",
-      "what": "The version the screens show, the patch's \"1.5.3u\", becomes \"1.5.4r\"."
+      "new": "312e365355000000",
+      "what": "The version the screens show, the patch's \"1.5.3u\", becomes \"1.6SU\"."
     },
     {
       "group": "Split cue screens",

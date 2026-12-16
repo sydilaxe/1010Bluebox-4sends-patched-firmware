@@ -27,8 +27,8 @@ COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", 
 M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_hook"])
 M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
-VERSION = "0.3.0"
-BCD = "1.76"
+VERSION = "0.3.1"
+BCD = "1.77"
 ID_CUEB, ID_CUE_MODE, ID_USB, ID_USB_TYPE = 0x1D9, 0x1DA, 0x1DB, 0x1DC
 ROWS = 0x0814AE70           # MAIN's settings rows (u16 ids, zero-terminated)
 SENDS = 0x0814B7E8          # the MIXER sends page's index -> setting id table
@@ -176,10 +176,10 @@ def addon(m7, m4, built_with):
          "asm_old": "mov.w sb, #0", "asm_new": "bl #%#x" % s4["rt_arrow_hook"],
          "what": "MIXER strip refresh, after the arrows for FX1, FX2, CUE, OUT2 and OUT3 are set from the "
                  "track's settings: arrow 6, unused on stock, is set the same way from CUE2, shown in Mono."},
-        {"group": "Version", "address": "0x0807623c", "old": "6001", "new": "7601",
-         "what": "Device release (bcdDevice) 1.60 -> 1.76: routing 0.3.0 (0.2.0-0.2.5 were 1.70-1.75). Removing the add-on gives 1.60 back."},
-        {"group": "Version", "address": "0x080dff00", "old": "312e352e33750000", "new": "312e352e34720000",
-         "what": "The version the screens show, the patch's \"1.5.3u\", becomes \"1.5.4r\"."},
+        {"group": "Version", "address": "0x0807623c", "old": "6001", "new": "7701",
+         "what": "Device release (bcdDevice) 1.60 -> 1.77: routing 0.3.1 (0.2.0-0.3.0 were 1.70-1.76). Removing the add-on gives 1.60 back."},
+        {"group": "Version", "address": "0x080dff00", "old": "312e352e33750000", "new": "312e36535500" "0000",
+         "what": "The version the screens show, the patch's \"1.5.3u\", becomes \"1.6SU\"."},
         {"group": "Split cue screens", "address": "0x0814af94", "old": "997e1208",
          "new": h(struct.pack("<I", s4["rt_knob_event"] | 1)),
          "what": "The knob widgets' vtable, event handler: rt_knob_event runs the official 0x08127e98, then "
@@ -206,7 +206,7 @@ def addon(m7, m4, built_with):
         "version": VERSION,
         "title": "Routing: split cue",
         "needs": {"patch": "bluebox USB latency patch", "version": "1.1.4"},
-        "shows": "1.5.4r",
+        "shows": "1.6SU",
         "bcdDevice": BCD,
         "built_with": built_with,
         "description": "Split cue: CUE Mode Mono (MAIN -> B) makes the PHONES jack two mono sends, the CUE bus "
