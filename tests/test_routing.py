@@ -668,11 +668,11 @@ class Screens(unittest.TestCase):
 
     # the MIXER page ---------------------------------------------------------------------------
 
-    def cue_mode(self, mono, out2=1):
+    def cue_mode(self, mono, out2=1):  # out2: 1 OUT 2 Mode Mono (the setting's 0), 0 Stereo (its 1)
         """MAIN's settings, as the real getter (0x08121b50) reads them: CUE Mode and OUT 2 Mode."""
         e = self.e
         entries = 0x30030000
-        e.uc.mem_write(entries, struct.pack("<HxxiHxxi", ID_CUE_MODE, mono, 0x18C, out2))
+        e.uc.mem_write(entries, struct.pack("<HxxiHxxi", ID_CUE_MODE, mono, 0x18C, 0 if out2 else 1))
         e.uc.mem_write(SETTINGS + 0xE78, struct.pack("<IIBxHH", 0, entries, 2, 2, 0x44))
 
     def page(self, mode, index):
@@ -772,16 +772,16 @@ class Screens(unittest.TestCase):
         b = self.OUT3_BUTTONS
         self.page(1, 2)
         self.e.call(SYM4["rt_select_button"], PAGE, 5)
-        self.assertEqual(self.usb_calls(), [("select", PAGE, 7), ("label", b[1], "USB"), ("show", b[1], 1),
-                                      ("label", b[2], "USB"), ("show", b[2], 1),
+        self.assertEqual(self.usb_calls(), [("select", PAGE, 7), ("label", b[1], "USB"), ("show", b[1], 0),
+                                      ("label", b[2], "USB"), ("show", b[2], 0),
                                       ("lit", b[0], 1), ("lit", b[1], 1), ("lit", b[2], 1)])
         self.page(1, 5)                                          # the page's setup, OUT3 kept from Mono
         self.e.call(SYM4["rt_select"], PAGE, 5)
         self.assertEqual(self.calls[0], ("select", PAGE, 7))
         self.page(0, 1)                                          # the volume row: buttons shown, not lit
         self.e.call(SYM4["rt_select"], PAGE, 1)
-        self.assertEqual(self.usb_calls(), [("select", PAGE, 1), ("label", b[1], "USB"), ("show", b[1], 1),
-                                      ("label", b[2], "USB"), ("show", b[2], 1)])
+        self.assertEqual(self.usb_calls(), [("select", PAGE, 1), ("label", b[1], "USB"), ("show", b[1], 0),
+                                      ("label", b[2], "USB"), ("show", b[2], 0)])
 
     def test_usb_faders_arrow(self):
         self.cue_mode(0, out2=0)
@@ -955,7 +955,7 @@ class RealFirmware(unittest.TestCase):
                          pb.build(self.data, M, ADDONS, "patched", "metrics"))
 
     def test_bcd_device_and_version(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0179)
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0180)
         self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF06 - BASE], b"1.6SU\0")
 
     def test_hooks_replace_what_the_official_file_holds(self):

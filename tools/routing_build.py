@@ -27,8 +27,8 @@ COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", 
 M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_hook"])
 M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
-VERSION = "0.4.1"
-BCD = "1.79"
+VERSION = "0.4.2"
+BCD = "1.80"
 ID_CUEB, ID_CUE_MODE, ID_USB, ID_USB_TYPE, ID_USB_IN = 0x1D9, 0x1DA, 0x1DB, 0x1DC, 0x1DD
 ROWS = 0x0814AE70           # MAIN's settings rows (u16 ids, zero-terminated)
 SENDS = 0x0814B7E8          # the MIXER sends page's index -> setting id table
@@ -177,9 +177,10 @@ def addon(m7, m4, built_with):
         {"group": "USB send", "address": "%#010x" % (SENDS + 7 * 2), "old": "0000",
          "new": h(u16s([ID_USB])),
          "what": "The MIXER sends page's index -> setting table: index 7, unused, becomes USB."},
-        {"group": "USB send", "address": "0x08132dbc", "old": "003b18bf0123", "new": "012300bf00bf",
-         "asm_old": "subs r3, #0; it ne; movne r3, #1", "asm_new": "movs r3, #1; nop; nop",
-         "what": "TRACK page refresh: the OUT3 knob is on (+0x30) in OUT 2 Mode Stereo too, where it is USB."},
+        {"group": "USB send", "address": "0x08132dbc", "old": "003b18bf0123", "new": "002300bf00bf",
+         "asm_old": "subs r3, #0; it ne; movne r3, #1", "asm_new": "movs r3, #0; nop; nop",
+         "what": "TRACK page refresh: the OUT3 knob stays shown (+0x30, 1 = hidden; stock hides it in OUT 2 "
+                 "Mode Stereo, 1) in Stereo too, where it is USB."},
         {"group": "Split cue screens", "address": "0x0812e4d8", "old": "fff702ff",
          "new": h(bl(0x0812E4D8, s4["rt_select_button"])),
          "asm_old": "bl #0x812e2e0", "asm_new": "bl #%#x" % s4["rt_select_button"],
@@ -200,8 +201,8 @@ def addon(m7, m4, built_with):
          "asm_old": "mov.w sb, #0", "asm_new": "bl #%#x" % s4["rt_arrow_hook"],
          "what": "MIXER strip refresh, after the arrows for FX1, FX2, CUE, OUT2 and OUT3 are set from the "
                  "track's settings: arrow 6, unused on stock, is set the same way from CUE2, shown in Mono."},
-        {"group": "Version", "address": "0x0807623c", "old": "6001", "new": "7901",
-         "what": "Device release (bcdDevice) 1.60 -> 1.79: routing 0.4.1 (0.2.0-0.4.0 were 1.70-1.78). Removing the add-on gives 1.60 back."},
+        {"group": "Version", "address": "0x0807623c", "old": "6001", "new": "8001",
+         "what": "Device release (bcdDevice) 1.60 -> 1.80: routing 0.4.2 (0.2.0-0.4.1 were 1.70-1.79). Removing the add-on gives 1.60 back."},
         {"group": "Version", "address": "0x080dff00", "old": "312e352e33750000", "new": "312e36535500" "0000",
          "what": "The version the screens show, the patch's \"1.5.3u\", becomes \"1.6SU\"."},
         {"group": "Split cue screens", "address": "0x0814af94", "old": "997e1208",

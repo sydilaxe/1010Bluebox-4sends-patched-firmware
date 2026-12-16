@@ -130,14 +130,14 @@ static int out2_mono(void)
     const uint16_t ch = CH_MAIN, id = ID_OUT2_MODE;
     int v = 0;
     get_setting(SETTINGS, &ch, &id, &v);
-    return v != 0;
+    return v == 0;                                /* OUT 2 Mode: 0 Mono, 1 Stereo */
 }
 
-/* A button's "shown" (its vtable +0x2c), as the page's setup hides OUT3 in Stereo. */
-static void button_show(uint8_t *b, int on)
+/* A button's "off" (its vtable +0x2c: 1 hides it), as the page's setup turns OUT3 off in Stereo. */
+static void button_off(uint8_t *b, int off)
 {
-    void (*show)(uint8_t *, int) = *(void (**)(uint8_t *, int))(*(uint8_t **)b + 0x2c);
-    show(b, on);
+    void (*set)(uint8_t *, int) = *(void (**)(uint8_t *, int))(*(uint8_t **)b + 0x2c);
+    set(b, off);
 }
 
 /* The OUT3 buttons: "USB" while USB is selected or OUT 2 Mode is Stereo (then shown: the page hid
@@ -149,7 +149,7 @@ static void usb_button(uint8_t *page, int usb, int sends)
     for (unsigned row = 1; row < 3; row++) {
         button_label(b + row * ROW_SIZE, usb || stereo ? "USB" : "OUT3");
         if (stereo)
-            button_show(b + row * ROW_SIZE, 1);
+            button_off(b + row * ROW_SIZE, 0);
     }
     if (usb && sends)
         for (unsigned row = 0; row < 3; row++)
