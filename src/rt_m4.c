@@ -23,6 +23,9 @@
  * then), and in Mono pressing OUT3 while OUT3 is shown switches to USB (sends index 7). On the TRACK
  * page the OUT3 knob shows USB in Stereo, and in Mono a second tap flips it between OUT3 and USB.
  *
+ * USB In (0x1dd, MAIN, OFF / 1-12, "usbintrack", under USB Rcv): the track that hears the USB return
+ * (the audio core does the rest).
+ *
  * Firmware routines are called at their addresses; docs/routing.md lists them. No state of its own:
  * everything is read from the firmware's settings, the page objects and the knob.
  */
@@ -33,6 +36,7 @@
 #define ID_USB 0x1dbu
 #define ID_USB_TYPE 0x1dcu
 #define ID_USB_SEND 0x203u
+#define ID_USB_IN 0x1ddu
 #define ID_OUT2_MODE 0x18cu
 #define ID_OUT3 0x15fu
 #define CH_MAIN 0x0cu
@@ -82,6 +86,7 @@
 static const char *const cue_modes[] = {"Stereo", "Mono"};
 static const char *const usb_types[] = {"Pre Fader", "Post Fader"};
 static const char *const usb_sends[] = {"MAIN", "CUE", "OUT2", "BUS"};
+static const char *const usb_in_tracks[] = {"OFF", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"};
 
 /* At 0x08135fec, in place of the defs builder's last definition (0x117): makes it, then ours. */
 void rt_defs(void *table, unsigned id, unsigned type, const char *label, int min, int max, const char *key)
@@ -92,6 +97,7 @@ void rt_defs(void *table, unsigned id, unsigned type, const char *label, int min
     def_value(table, ID_USB, TYPE_SEND, "USB:", 0, 1000, "usbsend");
     def_list(table, ID_USB_TYPE, "USB Bus:", usb_types, 2, "usbmixtype");
     def_list(table, ID_USB_SEND, "USB Send:", usb_sends, 4, "usbsendsrc");  /* stock's, plus BUS */
+    def_list(table, ID_USB_IN, "USB In:", usb_in_tracks, 13, "usbintrack");
 }
 
 /* At 0x08120534, the last of a track's defaults (0x173): then CUE B, off. */
@@ -108,6 +114,7 @@ void rt_main_defaults(void *set, unsigned id, int value)
     set_add(set, id, value);
     set_add(set, ID_CUE_MODE, 0);
     set_add(set, ID_USB_TYPE, 1);                 /* Post Fader */
+    set_add(set, ID_USB_IN, 0);                   /* OFF */
 }
 
 static int cue_mono(void)

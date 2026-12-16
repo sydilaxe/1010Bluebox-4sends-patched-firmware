@@ -30,7 +30,10 @@
 #define ID_CUEB 0x1d9u                /* per track, targets 0-11, the same units as CUE (0x15d) */
 #define ID_USB 0x1dbu                 /* per track, targets 0-11: the USB bus send, the same units */
 #define ID_USB_TYPE 0x1dcu            /* MAIN (target 0x0c) or global: 0 Pre Fader, 1 Post Fader */
-#define USB_SEND_BUS 3u               /* USB Send (0x203): 0 MAIN, 1 CUE, 2 OUT2; 3 the USB bus */
+#define USB_SEND_BUS 3u
+#define ID_USB_IN 0x1ddu              /* MAIN (target 0x0c) or global: 0 OFF, 1-12 the track that hears USB */
+#define USB_PORT 6u                   /* the input port number the USB return poses as (stock: 0-5) */
+#define SRC_STEREO 3u                 /* a track's source kind: 1 left, 2 right, 3 stereo */               /* USB Send (0x203): 0 MAIN, 1 CUE, 2 OUT2; 3 the USB bus */
 #define ID_CUE_MODE 0x1dau            /* MAIN (target 0x0c) or global (0x18): 0 Stereo, 1 Mono */
 #define T_MAIN 0x0cu
 #define T_GLOBAL 0x18u
@@ -62,11 +65,21 @@ struct rt_state {
     uint32_t usb_pre;             /* the USB sends take the input bus, not the post-fader one */
     struct send usb[TRACKS];      /* always on */
     float ul[MAXF], ur[MAXF];
+    /* the USB return as a track's input */
+    uint32_t usb_track;           /* USB In: 0 OFF, else track + 1 */
+    uint8_t *in_node;             /* the input node */
+    uint32_t in_forced, in_port, in_kind;     /* track + 1 whose input record is ours; its own */
+    uint32_t mix_forced, mix_kind;            /* track + 1 whose mixer strip source is ours; its own */
+    uint32_t rcv_on;              /* this block, USB playback goes to usbin */
+    uint32_t in_fresh;            /* usbin holds this block's USB playback */
+    struct bus usbin;
+    uint32_t pad4;
+    float il[MAXF], ir[MAXF];
 };
 _Static_assert(sizeof(struct send) == 0x18, "send record");
 _Static_assert(sizeof(struct bus) == 0x14, "bus");
 _Static_assert(sizeof(struct event) == 0x18, "event");
-_Static_assert(sizeof(struct rt_state) <= 0x800, "state fits its RAM");
+_Static_assert(sizeof(struct rt_state) <= 0xc00, "state fits its RAM");
 
 #define FW(type, addr) ((type)((addr) | 1u))
 #define bus_at      FW(struct bus *(*)(void *, unsigned), 0x0805331cu)
@@ -80,6 +93,12 @@ _Static_assert(sizeof(struct rt_state) <= 0x800, "state fits its RAM");
 #define bus_frames  FW(unsigned (*)(struct bus *), 0x0804cd40u)
 #define fcopy       FW(void (*)(const float *, unsigned, float *), 0x08055c5cu)
 #define out_process FW(unsigned (*)(uint8_t *, void *), 0x0804e21cu)
+#define in_process  FW(unsigned (*)(uint8_t *, void *), 0x0804d1d8u)
+#define in_bus      FW(struct bus *(*)(void *, unsigned), 0x08053330u)
+
+#define IN_COUNT 0x1a0u               /* input node: tracks */
+#define IN_REC0 0x20u                 /* records of 0x20: +0 port (0-5), +4 kind (0 none, 1 L, 2 R, 3 stereo) */
+#define IN_REC_SIZE 0x20u
 
 #define MIX_STRIPS 0xe68u             /* mixer: strip count */
 #define MIX_STRIP0 0x20u
@@ -108,6 +127,10 @@ static struct rt_state *state(void)
         s->usbb.l = s->ul;
         s->usbb.r = s->ur;
         s->usbb.silent = 1;
+        s->usbin.cap = MAXF;
+        s->usbin.l = s->il;
+        s->usbin.r = s->ir;
+        s->usbin.silent = 1;
         s->cueb.cap = MAXF;
         s->cueb.l = s->bl;
         s->cueb.r = s->br;
@@ -141,6 +164,8 @@ void rt_event(struct rt_state *s, const struct event *e)
         s->usb[e->target].idle = 0;
     } else if (e->id == ID_USB_TYPE && (e->target == T_MAIN || e->target == T_GLOBAL)) {
         s->usb_pre = e->value == 0;
+    } else if (e->id == ID_USB_IN && (e->target == T_MAIN || e->target == T_GLOBAL)) {
+        s->usb_track = e->value >= 0 && e->value <= TRACKS ? (uint32_t)e->value : 0;
     } else if (e->id == ID_CUE_MODE && (e->target == T_MAIN || e->target == T_GLOBAL)) {
         s->cue_mode = e->value != 0;
     }
@@ -156,6 +181,21 @@ void rt_mix(uint8_t *mixer, void *ctx)
     q = queue_of(ctx, T_GLOBAL);
     for (unsigned i = 0; queue_next(q, i, &e); i++)
         rt_event(s, &e);
+
+    s->in_fresh = 0;                  /* this block's USB return is used up (rt_rcv_port runs first) */
+    /* USB In: the chosen track's strip takes a stereo source, whatever its own Source says */
+    if (s->mix_forced && s->mix_forced != s->usb_track) {
+        mixer[MIX_STRIP0 + (s->mix_forced - 1) * STRIP_SIZE + 6] = (uint8_t)s->mix_kind;
+        s->mix_forced = 0;
+    }
+    if (s->usb_track && (int)s->usb_track <= *(int *)(mixer + MIX_STRIPS)) {
+        uint8_t *kind = mixer + MIX_STRIP0 + (s->usb_track - 1) * STRIP_SIZE + 6;
+        if (s->mix_forced != s->usb_track) {
+            s->mix_kind = *kind;
+            s->mix_forced = s->usb_track;
+        }
+        *kind = SRC_STEREO;
+    }
 
     unsigned n = bus_frames(bus_at(ctx, PORT_PHONES));
     if (n > MAXF)
@@ -226,6 +266,113 @@ __attribute__((naked)) void rt_usb_hook(void)
         "1:\n"
         "bx lr\n"
         ".ltorg\n");
+}
+
+/* The input node's process (its vtable entry): USB In makes the chosen track's input record read port
+ * USB_PORT in stereo (its own record kept, and put back when USB In moves), then the official process. */
+unsigned rt_in(uint8_t *node, void *ctx)
+{
+    struct rt_state *s = state();
+    s->in_node = node;
+    int count = *(int *)(node + IN_COUNT);
+    if (s->in_forced && s->in_forced != s->usb_track) {
+        uint8_t *r = node + IN_REC0 + (s->in_forced - 1) * IN_REC_SIZE;
+        *(uint32_t *)r = s->in_port;
+        r[4] = (uint8_t)s->in_kind;
+        s->in_forced = 0;
+    }
+    if (s->usb_track && (int)s->usb_track <= count) {
+        uint8_t *r = node + IN_REC0 + (s->usb_track - 1) * IN_REC_SIZE;
+        if (s->in_forced != s->usb_track || *(uint32_t *)r != USB_PORT || r[4] != SRC_STEREO) {
+            s->in_port = *(uint32_t *)r;        /* its own (again, if its Source changed meanwhile) */
+            s->in_kind = r[4];
+            s->in_forced = s->usb_track;
+        }
+        *(uint32_t *)r = USB_PORT;
+        r[4] = SRC_STEREO;
+    }
+    return in_process(node, ctx);
+}
+
+/* In the input node's copy loop, in place of "bl 0x08053330" (an input port's bus): USB_PORT is ours. */
+struct bus *rt_in_port(void *ctx, unsigned port)
+{
+    if (port != USB_PORT)
+        return in_bus(ctx, port);
+    struct rt_state *s = state();
+    s->usbin.silent = !s->in_fresh;
+    s->usbin.written = 1;              /* +0x11: stereo */
+    return &s->usbin;
+}
+
+/* USB Rcv (0x0804c6a4), where it reads its switch (r3 = the audio object + 0x1000): with USB In on,
+ * on, whatever USB Rcv says. */
+unsigned rt_rcv_on(const uint8_t *obj)
+{
+    struct rt_state *s = state();
+    s->rcv_on = s->in_forced != 0;
+    return s->rcv_on ? 1u : obj[0x4f7];
+}
+
+/* ... where it reads its port: with USB In on, port 0, but with port 0's two channel buffers (in the
+ * routine's own copy of the table, at its sp + 0xc / + 0x10) swapped for usbin's, cleared first: the
+ * routine may write nothing (no USB playback), which then reads as silence. */
+unsigned rt_rcv_port(const uint8_t *obj, unsigned n, float **table)
+{
+    struct rt_state *s = state();
+    if (!s->rcv_on || n > MAXF)
+        return *(const uint32_t *)(obj + 0x4fc);
+    for (unsigned k = 0; k < MAXF; k++)
+        s->il[k] = s->ir[k] = 0.f;
+    table[0xc / 4] = s->il;
+    table[0x10 / 4] = s->ir;
+    s->usbin.frames = n;
+    s->in_fresh = 1;
+    return 0;
+}
+
+/* At 0x0804c6c0, in place of "ldrb.w r4, [r3, #0x4f7]". */
+__attribute__((naked)) void rt_rcv_on_hook(void)
+{
+    __asm volatile(
+        "push {r0, r1, r2, r3, r12, lr}\n"
+        "mov r0, r3\n"
+        "bl rt_rcv_on\n"
+        "mov r4, r0\n"
+        "pop {r0, r1, r2, r3, r12, lr}\n"
+        "bx lr\n");
+}
+
+/* At 0x0804c6e4, in place of "ldrh.w r2, [r3, #0x4f8]" (which channels): with USB In on, both. */
+__attribute__((naked)) void rt_rcv_mask_hook(void)
+{
+    __asm volatile(
+        "ldrh.w r2, [r3, #0x4f8]\n"
+        "push {r0}\n"
+        "ldr r0, =%[rcv_on]\n"
+        "ldr r0, [r0]\n"
+        "cmp r0, #0\n"
+        "it ne\n"
+        "movne r2, #3\n"
+        "pop {r0}\n"
+        "bx lr\n"
+        ".ltorg\n"
+        :
+        : [rcv_on] "i"(RT_STATE + __builtin_offsetof(struct rt_state, rcv_on)));
+}
+
+/* At 0x0804c6fa, in place of "ldr.w r1, [r3, #0x4fc]" (r6 = frames, the routine's sp = ours + 24). */
+__attribute__((naked)) void rt_rcv_port_hook(void)
+{
+    __asm volatile(
+        "push {r0, r1, r2, r3, r12, lr}\n"
+        "mov r0, r3\n"
+        "mov r1, r6\n"
+        "add r2, sp, #24\n"
+        "bl rt_rcv_port\n"
+        "str r0, [sp, #4]\n"
+        "pop {r0, r1, r2, r3, r12, lr}\n"
+        "bx lr\n");
 }
 
 unsigned rt_out(uint8_t *node, void *ctx)

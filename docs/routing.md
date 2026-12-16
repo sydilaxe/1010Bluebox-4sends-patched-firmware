@@ -1,8 +1,8 @@
 # Routing add-on: how it hooks the audio engine
 
 The routing add-on (`addons/routing.json`, built from `src/rt_m7.c` and `src/rt_m4.c` by
-`tools/routing_build.py`) goes on top of latency patch 1.1.4. Version 0.3.1 has **split cue** (the audio
-path, 0.1.0, and the screens to set it, 0.2.x) and the **USB send bus** (0.3.0). It reports `bcdDevice` 1.77 and
+`tools/routing_build.py`) goes on top of latency patch 1.1.4. Version 0.4.0 has **split cue** (the audio
+path, 0.1.0, and the screens to set it, 0.2.x) the **USB send bus** (0.3.0) and **USB In**, the USB return as a track's input (0.4.0). It reports `bcdDevice` 1.78 and
 shows **1.6SU**.
 
 Addresses are flash addresses in the official desktop 1.5.2 `BLUEBOX.BIN` (the file's first byte is at
@@ -49,11 +49,11 @@ from the strip's own CUE records every block.
 | `0x08051f74` (final stage, phones right) | `bl 0x08055c5c` (copy) | `bl rt_phones_hook`: the copy, then in Mono rewrites both phones channels. The CUE B bus is used once: a block the mixer didn't refill gives silence, not a repeat |
 | `0x0804f9a6` (channel strip, level for the screens) | `vldr s1, [r4, #0x30]` | `bl rt_level_hook`: when the MIXER page shows CUE B (mixer `+0xe6c` = `0x1d9`), the track's CUE B value; the page's faders are drawn from this level, so without it CUE B's faders didn't move |
 | `0x0806aa00` (output node vtable, process) | `0x0804e21d` | `rt_out`: notes the node's address (phones level, Phones Src), then the official process |
-| `0x0807623c` | `bcdDevice` 1.60 | 1.77 (0.2.0-0.3.0 were 1.70-1.76) |
+| `0x0807623c` | `bcdDevice` 1.60 | 1.78 (0.2.0-0.3.1 were 1.70-1.77) |
 | `0x080dff00` | "1.5.3u" | "1.6SU" (0.2.3-0.3.0: "1.5.4r") |
 
 The code is at `0x080d0000` (under 1 KB, room to `0x080d4000`), clear of the patch's routines
-(`0x080dfa00`–`0x080dffff`). Its state is at `0x2404c400`–`0x2404cc00`, above the metrics add-on's
+(`0x080dfa00`–`0x080dffff`). Its state is at `0x2404c400`–`0x2404d000` (0.2.x-0.3.x: to `0x2404cc00`), above the metrics add-on's
 counters, RAM neither core refers to (a test checks). It initialises itself on first use (magic "4RT1").
 
 ### The screens (M4)
@@ -112,8 +112,25 @@ them there; their vtable `+0x2c` shows them); in Mono, OUT3 pressed while OUT3 i
 (the faders still show the level). TRACK page: the OUT3 knob is USB in Stereo; in Mono a second tap flips it
 OUT3/USB, as CUE/CUE2.
 
-State: the USB bus, its 12 send records and its buffers follow the split cue state (`0x2404c400`, 0x7a8 of
-0x800 bytes).
+State: the USB bus, its 12 send records and its buffers follow the split cue state (`0x2404c400`).
+
+## USB In (0.4.0)
+
+**USB In** (`0x1dd`, MAIN, under USB Rcv: OFF, 1-12, key `usbintrack`) picks the track that hears the USB
+return in stereo, whatever its own Source (`0x112`) says; no input port is written over. A track number above
+the current track count does nothing. The track's own Source is kept and comes back when USB In moves or is
+OFF.
+
+| Where | Stock | Now |
+|---|---|---|
+| `0x0806a924` (input node vtable, process `0x0804d1d8`) | | `rt_in`: the USB In track's record (node `+0x20 + t × 0x20`: `+0` port 0-5, `+4` kind 0 none / 1 L / 2 R / 3 stereo; count `+0x1a0`) becomes port 6, stereo; its own is kept |
+| `0x0804d2b6` (input node, a port's bus) | `bl 0x08053330` (context `+0x158a0 + port × 20`) | `rt_in_port`: port 6 is the USB return's bus (silent unless USB playback came this block) |
+| `0x0804c6c0`, `0x0804c6e4`, `0x0804c6fa` (USB Rcv `0x0804c6a4`: on switch `+0x14f7`, channel mask `+0x14f8`, port `+0x14fc`) | | while USB In is on: on, both channels, port 0, with port 0's two pointers in the routine's stack copy of the channel table (`sp + 0xc`/`+ 0x10`) swapped for the USB return's buffers (cleared first) |
+| mixer strip `+6` (source kind, from `0x112`; 0 = the strip is skipped) | | `rt_mix`: 3 for the USB In track, its own put back after |
+
+Order per block: USB Rcv (`0x08040ffc`), then the graph (input node, mixer, ...), then USB Send. The state now
+ends at `0x2404d000` (a test checks no firmware code refers to that RAM; the M7's interrupt stack starts at
+`0x24050000`, 12 KB above).
 
 ## Tests
 
@@ -130,7 +147,6 @@ can't run, so the tests run them on an A-profile core in Thumb state.
 ## Not done yet
 
 - CUE2 on the TRACK page in Toggle CUE style (the page shows a toggle there instead of the CUE knob).
-- The USB return as an input source.
 - Testing on a bluebox. Things the emulator can't show: how the CUE Mode row and the "CUE2" label
   look, and whether the other output pages that share MAIN's row list (`0x0d`–`0x12`) also show a CUE Mode
   row (it would do nothing there: only MAIN's is read).
