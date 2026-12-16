@@ -11,9 +11,9 @@ latency patch from [1010Bluebox-patching-dev](https://github.com/sydilaxe/1010Bl
 - **USB return as an input:** USB becomes its own source in the track input grid, so no analog input
   is taken over.
 
-Split cue is built as the **routing** add-on (`addons/routing.json`, 0.2.4; it shows **1.5.4r**, release
-1.74). On MAIN → B set **CUE Mode** to Mono; on the MIXER sends page press **CUE** twice for each track's
-**CUE2** (CUE B); on the TRACK page, tap the CUE knob a second time (the first tap selects its row as usual). Both save with the project. 0.2.0 was tried on a bluebox (the audio works); 0.2.1-0.2.4 (faders, TRACK page, version 1.5.4r) are untested. Build it from the official file:
+Split cue is built as the **routing** add-on (`addons/routing.json`, 0.2.5; it shows **1.5.4r**, release
+1.75). On MAIN → B set **CUE Mode** to Mono; on the MIXER sends page press **CUE** twice for each track's
+**CUE2** (CUE B); on the TRACK page, tap the CUE knob a second time (the first tap selects its row as usual). Both save with the project. 0.2.0 was tried on a bluebox (the audio works); 0.2.1-0.2.5 (faders, TRACK page, version 1.5.4r, CUE2's arrow) are untested. Build it from the official file:
 
     python3 patch_bluebox.py BLUEBOX.BIN --addon routing --output routing/BLUEBOX.BIN
 

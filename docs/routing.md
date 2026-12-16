@@ -1,8 +1,8 @@
 # Routing add-on: how it hooks the audio engine
 
 The routing add-on (`addons/routing.json`, built from `src/rt_m7.c` and `src/rt_m4.c` by
-`tools/routing_build.py`) goes on top of latency patch 1.1.4. Version 0.2.4 has **split cue**: the audio
-path (0.1.0) and the screens to set it. It reports `bcdDevice` 1.74 and shows **1.5.4r**.
+`tools/routing_build.py`) goes on top of latency patch 1.1.4. Version 0.2.5 has **split cue**: the audio
+path (0.1.0) and the screens to set it. It reports `bcdDevice` 1.75 and shows **1.5.4r**.
 
 Addresses are flash addresses in the official desktop 1.5.2 `BLUEBOX.BIN` (the file's first byte is at
 `0x08040000`). Everything below was read from that file.
@@ -48,7 +48,7 @@ from the strip's own CUE records every block.
 | `0x08051f74` (final stage, phones right) | `bl 0x08055c5c` (copy) | `bl rt_phones_hook`: the copy, then in Mono rewrites both phones channels. The CUE B bus is used once: a block the mixer didn't refill gives silence, not a repeat |
 | `0x0804f9a6` (channel strip, level for the screens) | `vldr s1, [r4, #0x30]` | `bl rt_level_hook`: when the MIXER page shows CUE B (mixer `+0xe6c` = `0x1d9`), the track's CUE B value; the page's faders are drawn from this level, so without it CUE B's faders didn't move |
 | `0x0806aa00` (output node vtable, process) | `0x0804e21d` | `rt_out`: notes the node's address (phones level, Phones Src), then the official process |
-| `0x0807623c` | `bcdDevice` 1.60 | 1.74 (0.2.0-0.2.3 were 1.70-1.73) |
+| `0x0807623c` | `bcdDevice` 1.60 | 1.75 (0.2.0-0.2.4 were 1.70-1.74) |
 | `0x080dff00` | "1.5.3u" | "1.5.4r" |
 
 The code is at `0x080d0000` (under 1 KB, room to `0x080d4000`), clear of the patch's routines
@@ -69,7 +69,7 @@ How the interface core keeps settings, as far as split cue needs it:
 | Project apply | `0x08125630` | after defaults or a load, resends every entry of the track sets and of MAIN's to the audio core |
 | MAIN's rows | `0x0814ae70`, u16 ids, zero-terminated, room for 68 | what MAIN → B lists (`0x08121cf4`) |
 | TRACK page | interface root `*0x3000d9fc` `+0x2ae18`; refresh `0x08132900`; encoders event `0x32` (`0x08133194`) | knobs (`0x3d0`-byte widgets, class vtable `0x0814af64`): FX1 `+0xcf08`, FX2 `+0xd2d8`, CUE `+0xd6a8`, OUT2 `+0xda78`, OUT3 `+0xde48`. A knob: `+0x32` track, `+0x94` setting id, `+0x98` value, `+0x2d4` touching, `+0x2d8` this touch's turn. Events: `0x167` turn, `0x168` touch (1) / release (0), `0x169` tap (the knob posts `0x16a` to its page, which moves the encoders to the knob's row: `0x08132e38` sets `+0xebbc`, 1 = the sends row, 0 = the top row; a tap on a knob whose row is already selected does nothing) |
-| MIXER page | setup `0x0812e54c(page, mode)`, select `0x0812e2e0(page, index)` | `+0xd26c` mode (1 = sends); `+0xd270 + mode × 4` the selected index; `+0xbca0` the selected setting id; buttons `+0xbcc4 + i × 0xa0`, three rows `0x3c0` apart (sends: rows 1 and 2), labels `0x0813820c`, lit `0x08138220`. Sends index → id at `0x0814b7e8`: Pan, FX1, FX2, CUE, OUT2, OUT3, then two free. A fader shows any id through the getter (`0x0812dde8`); its colour comes from a switch on the id (CUE 2, OUT2 3, OUT3 4) |
+| MIXER page | setup `0x0812e54c(page, mode)`, select `0x0812e2e0(page, index)` | `+0xd26c` mode (1 = sends); `+0xd270 + mode × 4` the selected index; `+0xbca0` the selected setting id; buttons `+0xbcc4 + i × 0xa0`, three rows `0x3c0` apart (sends: rows 1 and 2), labels `0x0813820c`, lit `0x08138220`. Sends index → id at `0x0814b7e8`: Pan, FX1, FX2, CUE, OUT2, OUT3, then two free. A fader shows any id through the getter (`0x0812dde8`). Each fader (strip `+0x250`) has 7 little arrows (`0xa4` bytes each from `+0x218`; range `0x081413ca`, position/shown `0x08141398`): 0 FX1, 1 FX2, 2 CUE, 3 OUT2, 4 OUT3, 5 Pan, 6 unused. The strip refresh sets them from the track's settings (value / 1000 × 60 − 60); a switch on the selected id picks the arrow shown (`0x0812d708`: Pan 5, FX1 0, FX2 1, CUE 2, OUT2 3, OUT3 4) |
 
 | Site | Was | Now |
 |---|---|---|
@@ -82,7 +82,8 @@ How the interface core keeps settings, as far as split cue needs it:
 | `0x0812e6a4` (MIXER setup, reselect) | `bl 0x0812e2e0` | `bl rt_select`: index 6 only in Mono (else CUE); the CUE button reads "CUE2" and stays lit while CUE B is shown |
 | `0x0814af94` (knob widgets' vtable, events) | `0x08127e99` | `rt_knob_event`: the official handler, then a second tap (event `0x169`, with `+0xebbc` already 1 before it) on the TRACK page's CUE knob in Mono rebinds it to CUE2 or back (`0x08127b84`) |
 | `0x08132ac8`, `0x08132aea`, `0x08132afc` (TRACK refresh, CUE knob) | `movw r3/r1/r2, #0x15d` | `bl rt_track_id_r3/r1/r2`: CUE2 while the knob shows it in Mono, else CUE; other registers kept |
-| `0x0812dfa0` (MIXER fader colour) | `bhs.w 0x0812ddfc` (ids `0x174` and up) | `bhs.w rt_fader_hook`: CUE B gets CUE's colour, then the same return |
+| `0x0812dfa0` (MIXER fader arrow) | `bhs.w 0x0812ddfc` (ids `0x174` and up) | `bhs.w rt_fader_hook`: with CUE2 selected, arrow 6, then the same return |
+| `0x0812df00` (MIXER strip refresh, after arrows 0-4) | `mov.w sb, #0` | `bl rt_arrow_hook`: arrow 6 set from the track's CUE2, shown in Mono; then `sb = 0` |
 
 The M4 code is at `0x080d4000` (about 0.5 KB, room to `0x080d6000`) and keeps no state.
 
@@ -93,7 +94,7 @@ CUE B sends follow events and the stock pre/post switch, CUE Mode arrives from M
 sources reach both sides, Stereo mixes nothing, the phones split, Stereo and Phones Src MAIN untouched,
 and the mixer hook leaves the registers the mixer needs. Screens: the definitions (and the key a project
 saves under) as the firmware reads them, both defaults made by the firmware's own defaults routine,
-MAIN's rows, and the MIXER page's CUE / CUE B selection, labels, lights and fader colour, with the page's
+MAIN's rows, and the MIXER page's CUE / CUE B selection, labels, lights and fader arrow, with the page's
 drawing routines replaced by recorders. The firmware's DSP routines use the M7's double-precision FPU, which unicorn's M-profile models
 can't run, so the tests run them on an A-profile core in Thumb state.
 

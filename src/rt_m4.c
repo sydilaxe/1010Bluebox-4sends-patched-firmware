@@ -38,6 +38,8 @@
 #define button_lit  FW(void (*)(void *, unsigned), 0x08138220u)
 #define knob_event  FW(int (*)(uint8_t *, const uint16_t *), 0x08127e98u)
 #define knob_show   FW(void (*)(uint8_t *, unsigned, int, int), 0x08127b84u)
+#define arrow_range FW(void (*)(uint8_t *, unsigned, float, float), 0x081413cau)
+#define arrow_set   FW(void (*)(uint8_t *, unsigned, float, int), 0x08141398u)
 
 #define ID_CUE 0x15du
 #define UI_ROOT (*(uint8_t *volatile *)0x3000d9fcu)   /* the interface's pages, one allocation */
@@ -124,8 +126,38 @@ void rt_select_button(uint8_t *page, unsigned index)
     rt_select(page, index);
 }
 
-/* At 0x0812dfa0, in place of "bhs.w 0x812ddfc" (a fader's send id >= 0x174: no styling): CUE B's
- * faders get CUE's colour. r3 is the id, r6 the fader; 0x0812ddfc is the function's return. */
+/* A MIXER fader's little arrows: one per send, set from the settings in the strip refresh (0x0812dde8):
+ * 0 FX1, 1 FX2, 2 CUE, 3 OUT2, 4 OUT3, 5 PAN; the selected send's arrow is shown (0x08141402). Slot 6
+ * is unused on stock: it becomes CUE2's. */
+#define ARROW_CUEB 6u
+
+/* In the strip refresh, right after the loop that sets arrows 0-4, in place of "mov.w sb, #0": sets
+ * arrow 6 from the track's CUE2 (as the loop does, value / 1000 * 60 - 60), shown only in Mono. */
+void rt_arrow_cueb(uint8_t *fader, const int16_t *ch)
+{
+    const uint16_t c = (uint16_t)*ch, id = ID_CUEB;
+    int v = 0;
+    int mono = cue_mono();
+    get_setting(SETTINGS, &c, &id, &v);
+    arrow_range(fader, ARROW_CUEB, -60.f, 0.f);
+    arrow_set(fader, ARROW_CUEB, (float)v / 1000.f * 60.f - 60.f, mono);
+}
+
+__attribute__((naked)) void rt_arrow_hook(void)
+{
+    __asm volatile(
+        "push {r0, r1, r2, r3, r12, lr}\n"
+        "mov r0, r7\n"                 /* the fader (strip + 0x250) */
+        "mov r1, r5\n"                 /* &the track */
+        "bl rt_arrow_cueb\n"
+        "pop {r0, r1, r2, r3, r12, lr}\n"
+        "mov.w r9, #0\n"
+        "bx lr\n");
+}
+
+/* At 0x0812dfa0, in place of "bhs.w 0x812ddfc" (a fader's send id >= 0x174: no arrow): with CUE2
+ * selected, the faders show CUE2's arrow (0x0812d708). r3 is the id, r6 the strip; 0x0812ddfc is the
+ * function's return. */
 __attribute__((naked)) void rt_fader_hook(void)
 {
     __asm volatile(
@@ -133,7 +165,7 @@ __attribute__((naked)) void rt_fader_hook(void)
         "cmp r3, r2\n"
         "bne 1f\n"
         "mov r0, r6\n"
-        "movs r1, #2\n"
+        "movs r1, #6\n"
         "ldr r3, =0x0812d709\n"
         "blx r3\n"
         "1:\n"

@@ -387,7 +387,8 @@ class Screens(unittest.TestCase):
         e.uc.mem_map(0x30000000, 0x40000)
         self.calls = []
         for name, at in (("select", 0x0812E2E0), ("label", 0x0813820C), ("lit", 0x08138220),
-                         ("colour", 0x0812D708), ("knob_event", 0x08127E98), ("knob_show", 0x08127B84)):
+                         ("arrow", 0x0812D708), ("knob_event", 0x08127E98), ("knob_show", 0x08127B84),
+                         ("arrow_range", 0x081413CA), ("arrow_set", 0x08141398)):
             e.uc.hook_add(unicorn.UC_HOOK_CODE, self.recorder(name), begin=at, end=at)
 
     def recorder(self, name):
@@ -396,8 +397,13 @@ class Screens(unittest.TestCase):
             r0, r1 = e.reg("r0"), e.reg("r1")
             if name == "label":
                 r1 = bytes(uc.mem_read(r1, 16)).split(b"\0")[0].decode()
+            f = lambda r: round(struct.unpack("<f", struct.pack("<I", e.reg(r)))[0], 3)  # noqa: E731
             if name == "knob_show":
                 self.calls.append((name, r0, r1, e.reg("r2"), e.reg("r3")))
+            elif name == "arrow_range":
+                self.calls.append((name, r0, r1, f("s0"), f("s1")))
+            elif name == "arrow_set":
+                self.calls.append((name, r0, r1, f("s0"), e.reg("r2")))
             else:
                 self.calls.append((name, r0, r1))
             if name == "select":                                 # as the page does: remember the index
@@ -533,6 +539,26 @@ class Screens(unittest.TestCase):
         e.run(0x0812DF98, 0x0812DDFC)
         return fader
 
+    def test_strip_refresh_sets_cue2s_arrow(self):
+        e = self.e
+        for mono in (1, 0):
+            self.track(mono, 0x15D)                              # track 3: CUE 500, CUE2 640
+            fader, track = 0x30033000, 0x30033100
+            e.uc.mem_write(track, struct.pack("<h", 2))
+            e.reg("r7", fader)
+            e.reg("r5", track)
+            e.reg("r9", 0x1234)
+            keep = {r: 0x2000 + i for i, r in enumerate(("r0", "r1", "r2", "r3", "r12"))}
+            for r, v in keep.items():
+                e.reg(r, v)
+            sp = e.reg("sp")
+            e.run(0x0812DF00, 0x0812DF04)
+            self.assertEqual(self.calls, [("arrow_range", fader, 6, -60.0, 0.0),
+                                          ("arrow_set", fader, 6, round(640 / 1000 * 60 - 60, 3), mono)])
+            self.assertEqual({r: e.reg(r) for r in keep}, keep)
+            self.assertEqual((e.reg("r9"), e.reg("sp"), e.reg("r7")), (0, sp, fader))
+            e.uc.mem_unmap(self.ROOT, 0x50000)
+
     # the TRACK page ------------------------------------------------------------------------------
 
     ROOT = 0x31000000           # the interface's pages (the firmware keeps the pointer at 0x3000d9fc)
@@ -607,9 +633,9 @@ class Screens(unittest.TestCase):
         self.knob_event(self.KNOB, 0x169)
         self.assertEqual([c[0] for c in self.calls], ["knob_event"])
 
-    def test_cue_b_faders_get_cues_colour(self):
+    def test_cue_b_faders_show_arrow_6(self):
         fader = self.fader(ID_CUEB)
-        self.assertEqual(self.calls, [("colour", fader, 2)])
+        self.assertEqual(self.calls, [("arrow", fader, 6)])
         self.fader(0x180)                                        # anything else of 0x174 and up: as before
         self.assertEqual(self.calls, [])
 
@@ -629,12 +655,12 @@ class RealFirmware(unittest.TestCase):
                          pb.build(self.data, M, ADDONS, "patched", "metrics"))
 
     def test_bcd_device_and_version(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0174)
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0175)
         self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF06 - BASE], b"1.5.4r")
 
     def test_hooks_replace_what_the_official_file_holds(self):
         hooks = [p for p in RT["patches"] if "asm_old" in p or p["group"] == "Split cue screens"]
-        self.assertEqual(len(hooks), 16)
+        self.assertEqual(len(hooks), 17)
         for p in hooks:
             a = int(p["address"], 16) - BASE
             old = bytes.fromhex(p["old"])
