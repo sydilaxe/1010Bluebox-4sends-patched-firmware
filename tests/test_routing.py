@@ -621,8 +621,8 @@ class RealFirmware(unittest.TestCase):
                          pb.build(self.data, M, ADDONS, "patched", "metrics"))
 
     def test_bcd_device_and_version(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0172)
-        self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF06 - BASE], b"1.5.3r")
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0173)
+        self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF06 - BASE], b"1.5.4r")
 
     def test_hooks_replace_what_the_official_file_holds(self):
         hooks = [p for p in RT["patches"] if "asm_old" in p or p["group"] == "Split cue screens"]
