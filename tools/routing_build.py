@@ -27,9 +27,9 @@ COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", 
 M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_hook"])
 M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
-VERSION = "0.2.5"
-BCD = "1.75"
-ID_CUEB, ID_CUE_MODE = 0x1D9, 0x1DA
+VERSION = "0.3.0"
+BCD = "1.76"
+ID_CUEB, ID_CUE_MODE, ID_USB, ID_USB_TYPE = 0x1D9, 0x1DA, 0x1DB, 0x1DC
 ROWS = 0x0814AE70           # MAIN's settings rows (u16 ids, zero-terminated)
 SENDS = 0x0814B7E8          # the MIXER sends page's index -> setting id table
 
@@ -90,8 +90,9 @@ def addon(m7, m4, built_with):
     code, s = m7
     code4, s4 = m4
     h = lambda b: b.hex()  # noqa: E731
-    rows_old = [0x177, 0x170, 0x171, 0x18B, 0x116, 0xB5] + list(range(0x130, 0x13C)) + [0]
-    rows_new = [ID_CUE_MODE] + rows_old[:-1]
+    # MAIN's rows from the fourth (after USB Send, 0x203), with the zeros after them
+    rows_old = [0x172, 0x174, 0x175, 0x18C, 0x177, 0x170, 0x171, 0x18B, 0x116, 0xB5] + list(range(0x130, 0x13C)) + [0] * 3
+    rows_new = [ID_USB_TYPE] + rows_old[:4] + [ID_CUE_MODE] + rows_old[4:-2]
     patches = [
         {"group": "Split cue", "address": "%#010x" % M7[1], "old": "00" * len(code), "new": h(code),
          "symbols": {k: "%#010x" % v for k, v in sorted(s.items(), key=lambda kv: kv[1])},
@@ -118,6 +119,12 @@ def addon(m7, m4, built_with):
          "what": "Channel strip, the level it reports to the screens for the send the MIXER page shows: "
                  "for CUE B the track's CUE B value (the stock default, +0x30, otherwise), so CUE B's "
                  "faders show their level."},
+        {"group": "USB send", "address": "0x0804c452", "old": "d6f80035",
+         "new": h(bl(0x0804C452, s["rt_usb_hook"])),
+         "asm_old": "ldr.w r3, [r6, #0x500]", "asm_new": "bl #%#x" % s["rt_usb_hook"],
+         "what": "The audio object, where USB Send (0x203) picks the pair copied to the computer: with USB "
+                 "Send 3 (the USB bus) rt_usb copies the bus every track's USB send (0x1db) feeds and goes "
+                 "on past the stock copy; MAIN, CUE and OUT2 as before."},
         {"group": "Split cue screens", "address": "%#010x" % M4[1], "old": "00" * len(code4), "new": h(code4),
          "symbols": {k: "%#010x" % v for k, v in sorted(s4.items(), key=lambda kv: kv[1])},
          "what": "The routing code for the screens (src/rt_m4.c): the CUE B and CUE Mode settings, their "
@@ -136,13 +143,19 @@ def addon(m7, m4, built_with):
          "new": h(bl(0x08120848, s4["rt_main_defaults"])),
          "asm_old": "bl #0x812028e", "asm_new": "bl #%#x" % s4["rt_main_defaults"],
          "what": "MAIN's default settings, the last one (0x162): then CUE Mode Stereo."},
-        {"group": "Split cue screens", "address": "%#010x" % (ROWS + 7 * 2), "old": h(u16s(rows_old)),
+        {"group": "Split cue screens", "address": "%#010x" % (ROWS + 3 * 2), "old": h(u16s(rows_old)),
          "new": h(u16s(rows_new)),
-         "what": "MAIN's settings rows (MAIN -> B): CUE Mode goes in right under OUT 2 Mode (0x18c); the rows "
-                 "after it move down one. The list has room for 68."},
+         "what": "MAIN's settings rows (MAIN -> B): USB Bus goes in right under USB Send (0x203), CUE Mode "
+                 "right under OUT 2 Mode (0x18c); the rows after them move down. The list has room for 68."},
         {"group": "Split cue screens", "address": "%#010x" % (SENDS + 6 * 2), "old": "0000",
          "new": h(u16s([ID_CUEB])),
          "what": "The MIXER sends page's index -> setting table: index 6, unused, becomes CUE B."},
+        {"group": "USB send", "address": "%#010x" % (SENDS + 7 * 2), "old": "0000",
+         "new": h(u16s([ID_USB])),
+         "what": "The MIXER sends page's index -> setting table: index 7, unused, becomes USB."},
+        {"group": "USB send", "address": "0x08132dbc", "old": "003b18bf0123", "new": "012300bf00bf",
+         "asm_old": "subs r3, #0; it ne; movne r3, #1", "asm_new": "movs r3, #1; nop; nop",
+         "what": "TRACK page refresh: the OUT3 knob is on (+0x30) in OUT 2 Mode Stereo too, where it is USB."},
         {"group": "Split cue screens", "address": "0x0812e4d8", "old": "fff702ff",
          "new": h(bl(0x0812E4D8, s4["rt_select_button"])),
          "asm_old": "bl #0x812e2e0", "asm_new": "bl #%#x" % s4["rt_select_button"],
@@ -163,8 +176,8 @@ def addon(m7, m4, built_with):
          "asm_old": "mov.w sb, #0", "asm_new": "bl #%#x" % s4["rt_arrow_hook"],
          "what": "MIXER strip refresh, after the arrows for FX1, FX2, CUE, OUT2 and OUT3 are set from the "
                  "track's settings: arrow 6, unused on stock, is set the same way from CUE2, shown in Mono."},
-        {"group": "Version", "address": "0x0807623c", "old": "6001", "new": "7501",
-         "what": "Device release (bcdDevice) 1.60 -> 1.75: routing 0.2.5 (0.2.0-0.2.4 were 1.70-1.74). Removing the add-on gives 1.60 back."},
+        {"group": "Version", "address": "0x0807623c", "old": "6001", "new": "7601",
+         "what": "Device release (bcdDevice) 1.60 -> 1.76: routing 0.3.0 (0.2.0-0.2.5 were 1.70-1.75). Removing the add-on gives 1.60 back."},
         {"group": "Version", "address": "0x080dff00", "old": "312e352e33750000", "new": "312e352e34720000",
          "what": "The version the screens show, the patch's \"1.5.3u\", becomes \"1.5.4r\"."},
         {"group": "Split cue screens", "address": "0x0814af94", "old": "997e1208",
@@ -179,6 +192,14 @@ def addon(m7, m4, built_with):
                  "CUE, as before."}
         for at, reg, old in ((0x08132AC8, "r3", "40f25d13"), (0x08132AEA, "r1", "40f25d11"),
                              (0x08132AFC, "r2", "40f25d12"))
+    ] + [
+        {"group": "USB send", "address": "%#010x" % at, "old": old,
+         "new": h(bl(at, s4["rt_track_out3_" + reg])),
+         "asm_old": "movw %s, #0x15f" % reg, "asm_new": "bl #%#x" % s4["rt_track_out3_" + reg],
+         "what": "TRACK page refresh, the OUT3 knob's setting id: USB in OUT 2 Mode Stereo, and in Mono "
+                 "while the knob shows it, else OUT3, as before."}
+        for at, reg, old in ((0x08132BAE, "r3", "40f25f13"), (0x08132BD0, "r1", "40f25f11"),
+                             (0x08132BE2, "r2", "40f25f12"))
     ]
     return {
         "name": "routing",
