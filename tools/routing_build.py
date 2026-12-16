@@ -19,6 +19,9 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "addons", "routing.json")
+OUT_METRICS = os.path.join(ROOT, "addons", "routing-metrics.json")
+METRICS = os.path.join(ROOT, "addons", "metrics.json")
+BCD_METRICS = "1.81"          # the routing build + 1, as every metrics build
 CC = "arm-none-eabi-gcc"
 COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffreestanding",
           "-fno-builtin", "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections",
@@ -242,6 +245,29 @@ def addon(m7, m4, built_with):
     }
 
 
+def with_metrics(routing):
+    """The routing add-on with the metrics add-on's patches too (for BrickIO Probe), in one add-on: the
+    patcher takes one at a time. Their bytes must not overlap; the release is the routing one + 0.01."""
+    with open(METRICS) as f:
+        metrics = json.load(f)
+    assert metrics["needs"] == routing["needs"], "both on the same patch"
+    a = dict(routing)
+    a["name"] = "routing-metrics"
+    a["title"] = routing["title"] + " + metrics " + metrics["version"]
+    a["bcdDevice"] = BCD_METRICS
+    a["description"] = routing["description"] + " With the metrics add-on (%s) for BrickIO Probe." % metrics["version"]
+    major, minor = BCD_METRICS.split(".")
+    a["patches"] = [dict(p, new="%s%02d" % (minor, int(major)),            # BCD, little-endian: 1.81 -> 81 01
+                         what="Device release (bcdDevice) 1.60 -> %s: routing %s with metrics." % (BCD_METRICS, VERSION))
+                    if p["address"] == "0x0807623c" else p for p in routing["patches"]]
+    a["patches"] += [p for p in metrics["patches"] if p["address"] != "0x0807623c"]
+    spans = sorted((int(p["address"], 16), int(p["address"], 16) + len(bytes.fromhex(p["new"])), p["address"])
+                   for p in a["patches"])
+    for (s0, e0, a0), (s1, e1, a1) in zip(spans, spans[1:]):
+        assert e0 <= s1, "routing and metrics both patch %s / %s" % (a0, a1)
+    return a
+
+
 def render(a):
     return json.dumps(a, indent=2, ensure_ascii=False) + "\n"
 
@@ -249,12 +275,17 @@ def render(a):
 def main():
     code, syms, built_with = compile_code(M7)
     code4, syms4, _ = compile_code(M4)
-    text = render(addon((code, syms), (code4, syms4), built_with))
+    routing = addon((code, syms), (code4, syms4), built_with)
+    text = render(routing)
+    text_m = render(with_metrics(routing))
     if "--check" in sys.argv:
         with open(OUT) as f:
             if f.read() != text:
                 sys.exit("addons/routing.json differs from a fresh build (%s)" % built_with)
-        print("addons/routing.json matches a fresh build")
+        with open(OUT_METRICS) as f:
+            if f.read() != text_m:
+                sys.exit("addons/routing-metrics.json differs from a fresh build (%s)" % built_with)
+        print("addons/routing.json and routing-metrics.json match a fresh build")
         return
     for c, sy, core in ((code, syms, M7), (code4, syms4, M4)):
         for k, v in sorted(sy.items(), key=lambda kv: kv[1]):
@@ -263,7 +294,9 @@ def main():
     if "--write" in sys.argv:
         with open(OUT, "w") as f:
             f.write(text)
-        print("wrote", os.path.relpath(OUT, ROOT))
+        with open(OUT_METRICS, "w") as f:
+            f.write(text_m)
+        print("wrote", os.path.relpath(OUT, ROOT), "and", os.path.relpath(OUT_METRICS, ROOT))
 
 
 if __name__ == "__main__":

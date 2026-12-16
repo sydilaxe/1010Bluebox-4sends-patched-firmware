@@ -21,6 +21,8 @@ press OUT3 twice); on the TRACK page the OUT3 knob (USB in Stereo; in Mono tap i
 
     python3 patch_bluebox.py BLUEBOX.BIN --addon routing --output routing/BLUEBOX.BIN
 
+With the metrics add-on too, for BrickIO Probe (release 1.81): `--addon routing-metrics`.
+
 How it hooks the firmware: [docs/routing.md](docs/routing.md). **USB In (0.4.1; 0.4.0 put the return on input 1's left channel; 0.4.2 fixes the USB send controls, which had OUT 2 Mode backwards):** on MAIN set **USB In** to a track number: that track hears the USB return in
 stereo instead of its own source, and no input port is taken over. The rest of
 this README is the latency patch's, as it was when copied.
