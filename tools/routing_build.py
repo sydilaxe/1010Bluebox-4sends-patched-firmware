@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "addons", "routing.json")
 OUT_METRICS = os.path.join(ROOT, "addons", "routing-metrics.json")
 METRICS = os.path.join(ROOT, "addons", "metrics.json")
-BCD_METRICS = "1.81"          # the routing build + 1, as every metrics build
+BCD_METRICS = "1.83"          # the routing build + 1, as every metrics build
 CC = "arm-none-eabi-gcc"
 COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffreestanding",
           "-fno-builtin", "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections",
@@ -30,8 +30,8 @@ COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", 
 M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_hook"])
 M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
-VERSION = "0.4.2"
-BCD = "1.80"
+VERSION = "0.4.3"
+BCD = "1.82"
 ID_CUEB, ID_CUE_MODE, ID_USB, ID_USB_TYPE, ID_USB_IN = 0x1D9, 0x1DA, 0x1DB, 0x1DC, 0x1DD
 ROWS = 0x0814AE70           # MAIN's settings rows (u16 ids, zero-terminated)
 SENDS = 0x0814B7E8          # the MIXER sends page's index -> setting id table
@@ -146,6 +146,12 @@ def addon(m7, m4, built_with):
          "what": "USB Rcv, its port: while USB In is on, the USB playback goes to the USB return's own "
                  "buffers (port 0's two pointers in the routine's copy of the table swapped), so no input "
                  "port is written over."},
+        {"group": "Split cue", "address": "0x0804c37c", "old": "05f086fb",
+         "new": h(bl(0x0804C37C, s["rt_route_hook"])),
+         "asm_old": "bl #0x8051a8c", "asm_new": "bl #%#x" % s["rt_route_hook"],
+         "what": "The engine's event loop, where it routes each event from the screens core: the routing "
+                 "code sees it first (CUE B, CUE Mode, USB send, USB Bus, USB In), then the router queues it. "
+                 "A queue holds 64 events, so a project load could lose ours (USB In stayed OFF after power-on)."},
         {"group": "USB send", "address": "0x0804c452", "old": "d6f80035",
          "new": h(bl(0x0804C452, s["rt_usb_hook"])),
          "asm_old": "ldr.w r3, [r6, #0x500]", "asm_new": "bl #%#x" % s["rt_usb_hook"],
@@ -204,8 +210,8 @@ def addon(m7, m4, built_with):
          "asm_old": "mov.w sb, #0", "asm_new": "bl #%#x" % s4["rt_arrow_hook"],
          "what": "MIXER strip refresh, after the arrows for FX1, FX2, CUE, OUT2 and OUT3 are set from the "
                  "track's settings: arrow 6, unused on stock, is set the same way from CUE2, shown in Mono."},
-        {"group": "Version", "address": "0x0807623c", "old": "6001", "new": "8001",
-         "what": "Device release (bcdDevice) 1.60 -> 1.80: routing 0.4.2 (0.2.0-0.4.1 were 1.70-1.79). Removing the add-on gives 1.60 back."},
+        {"group": "Version", "address": "0x0807623c", "old": "6001", "new": "8201",
+         "what": "Device release (bcdDevice) 1.60 -> 1.82: routing 0.4.3 (0.2.0-0.4.2 were 1.70-1.81). Removing the add-on gives 1.60 back."},
         {"group": "Version", "address": "0x080dff00", "old": "312e352e33750000", "new": "312e36535500" "0000",
          "what": "The version the screens show, the patch's \"1.5.3u\", becomes \"1.6SU\"."},
         {"group": "Split cue screens", "address": "0x0814af94", "old": "997e1208",

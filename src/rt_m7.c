@@ -400,6 +400,27 @@ void rt_phones(const float *src, unsigned n, float *dst, float *const *out)
     s->fresh = 0;
 }
 
+/* Every event from the screens core, as the engine's loop hands it to the router (0x08051a8c), before
+ * it is queued. A node's queue holds 64 events and drops the rest silently: loading a project sends
+ * far more than that in one go, so the queue alone can lose ours (USB In stayed OFF after power-on). */
+void rt_route(const struct event *e)
+{
+    rt_event(state(), e);
+}
+
+/* At 0x0804c37c, in place of "bl 0x08051a8c" (r0 the graph, r1 the event): rt_route, then the router. */
+__attribute__((naked)) void rt_route_hook(void)
+{
+    __asm volatile(
+        "push {r0, r1, r2, r3, r12, lr}\n"
+        "mov r0, r1\n"
+        "bl rt_route\n"
+        "pop {r0, r1, r2, r3, r12, lr}\n"
+        "ldr r12, =0x08051a8d\n"
+        "bx r12\n"
+        ".ltorg\n");
+}
+
 /* At 0x0804fd96, in place of "movs r1, #0xd; mov r0, r7": r6 is the mixer, r7 the context. */
 __attribute__((naked)) void rt_mix_hook(void)
 {

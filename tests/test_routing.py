@@ -544,6 +544,25 @@ class SplitCue(unittest.TestCase):
         self.input_block()
         self.assertEqual(self.usb_rcv(ramp(N), ramp(N)), (0, 0, 0, False))
 
+    def test_usb_in_from_the_router_when_the_queue_is_full(self):
+        """A project load sends more than a queue's 64 events: USB In must not depend on the queue."""
+        e = self.e
+        self.in_node()
+        for k in range(64):                                    # the mixer's queue full of other events
+            e.event(MIX_NODE, MIX_NODE, 0x15D, k)
+        # USB In 2 comes 65th: the firmware's queue (0x0804e1e8) drops it, so only the router sees it
+        ev = e.buffer()
+        e.uc.mem_write(ev, struct.pack("<B7xIHHiI", 0x39, MIX_NODE, ID_USB_IN, 0, 2, 0))
+        e.call(SYM["rt_route"], ev)                            # the router saw it
+        self.block()
+        self.input_block()
+        self.assertEqual(self.usb_rcv(ramp(N), ramp(N))[:3], (1, 3, 0))
+
+    def test_route_hook_goes_on_to_the_router(self):
+        p = [p for p in RT["patches"] if p["address"] == "0x0804c37c"][0]
+        self.assertEqual(p["old"], "05f086fb")
+        self.assertIn(struct.pack("<I", 0x08051A8D), self.image[SYM["rt_route_hook"] - BASE:SYM["rt_route_hook"] - BASE + 0x40])
+
     def test_output_node_vtable(self):
         self.assertEqual(struct.unpack_from("<I", self.image, 0x0806AA00 - BASE)[0], SYM["rt_out"] | 1)
 
@@ -955,12 +974,12 @@ class RealFirmware(unittest.TestCase):
                          pb.build(self.data, M, ADDONS, "patched", "metrics"))
 
     def test_bcd_device_and_version(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0180)
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0182)
         self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF06 - BASE], b"1.6SU\0")
 
     def test_hooks_replace_what_the_official_file_holds(self):
         hooks = [p for p in RT["patches"] if "asm_old" in p or p["group"] == "Split cue screens"]
-        self.assertEqual(len(hooks), 26)
+        self.assertEqual(len(hooks), 27)
         for p in hooks:
             a = int(p["address"], 16) - BASE
             old = bytes.fromhex(p["old"])
