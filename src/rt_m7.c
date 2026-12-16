@@ -315,7 +315,7 @@ unsigned rt_rcv_on(const uint8_t *obj)
 }
 
 /* ... where it reads its port: with USB In on, port 0, but with port 0's two channel buffers (in the
- * routine's own copy of the table, at its sp + 0xc / + 0x10) swapped for usbin's, cleared first: the
+ * routine's own copy of the table, at its sp + 8 / + 0xc) swapped for usbin's, cleared first: the
  * routine may write nothing (no USB playback), which then reads as silence. */
 unsigned rt_rcv_port(const uint8_t *obj, unsigned n, float **table)
 {
@@ -324,8 +324,8 @@ unsigned rt_rcv_port(const uint8_t *obj, unsigned n, float **table)
         return *(const uint32_t *)(obj + 0x4fc);
     for (unsigned k = 0; k < MAXF; k++)
         s->il[k] = s->ir[k] = 0.f;
-    table[0xc / 4] = s->il;
-    table[0x10 / 4] = s->ir;
+    table[0x8 / 4] = s->il;           /* port p: left at sp + 8 + 8p, right at sp + 0xc + 8p */
+    table[0xc / 4] = s->ir;
     s->usbin.frames = n;
     s->in_fresh = 1;
     return 0;

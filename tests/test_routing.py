@@ -490,13 +490,13 @@ class SplitCue(unittest.TestCase):
         mask = e.reg("r2")
         sp = e.reg("sp")
         p0l, p0r = e.buffer([5.0] * 64), e.buffer([5.0] * 64)  # the real port 0's channels
-        e.w32(sp + 0xC, p0l)
-        e.w32(sp + 0x10, p0r)
+        e.w32(sp + 0x8, p0l)                                 # port 0: left at sp + 8, right at sp + 0xc
+        e.w32(sp + 0xC, p0r)
         e.reg("r6", N)
         e.reg("lr", 0x0804C6FF)
         e.run(0x0804C6FA, 0x0804C6FE)
         port = e.reg("r1")
-        dl, dr = e.r32(sp + 0xC), e.r32(sp + 0x10)
+        dl, dr = e.r32(sp + 0x8), e.r32(sp + 0xC)
         if on and dl != p0l:
             e.wf(dl, play_l)
             e.wf(dr, play_r)
@@ -955,7 +955,7 @@ class RealFirmware(unittest.TestCase):
                          pb.build(self.data, M, ADDONS, "patched", "metrics"))
 
     def test_bcd_device_and_version(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0178)
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0179)
         self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF06 - BASE], b"1.6SU\0")
 
     def test_hooks_replace_what_the_official_file_holds(self):
