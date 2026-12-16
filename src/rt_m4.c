@@ -13,8 +13,8 @@
  * CUE B (the button reads "CUE2"); pressing it again goes back to CUE. The page keeps CUE B as its
  * sends index 6, which the sends table (0x0814b7e8) maps to 0x1d9.
  *
- * On the TRACK page, in CUE Mode Mono, a tap on the CUE knob (touch and release without turning it)
- * flips that knob between CUE and CUE2. The knob's own setting id is the state: the page's refresh
+ * On the TRACK page, in CUE Mode Mono, a tap on the CUE knob flips that knob between CUE and CUE2
+ * (the tap still does what it did: the encoders move to that knob's row). The knob's own setting id is the state: the page's refresh
  * keeps whichever of the two the knob shows, and shows CUE again in Stereo.
  *
  * Firmware routines are called at their addresses; docs/routing.md lists them. No state of its own:
@@ -46,9 +46,12 @@
 /* knob widget */
 #define KNOB_CHANNEL 0x32u            /* u16: the track it edits */
 #define KNOB_ID 0x94u                 /* u16: the setting it shows */
-#define KNOB_TOUCHING 0x2d4u          /* u8 */
-#define KNOB_DRAG 0x2d8u              /* i32: how far this touch has turned it */
-#define EV_TOUCH 0x168u               /* knob event: +0xc 1 touch, 0 release */
+#define EV_TAP 0x169u                 /* knob event: tapped (the knob tells its page, 0x16a, which
+                                         moves the encoders to its row) */
+#define TRACK_BANK 0xebbcu            /* u32 in the TRACK page: the encoders' row, 1 = the sends row
+                                         (FX1, FX2, CUE, OUT2, OUT3); a tap on a send knob in that row
+                                         does nothing on stock (0x08132e38) */
+#define BANK_SENDS 1u
 
 /* MIXER page object */
 #define PAGE_MODE 0xd26cu             /* 0: Vol/Gain/Solo/Mute/Rec, 1: the sends */
@@ -154,14 +157,16 @@ unsigned rt_track_cue_id(void)
     return ID_CUE;
 }
 
-/* The knob widgets' event handler (their vtable, 0x0814af94): as before, then a tap on the TRACK
- * page's CUE knob in Mono flips it between CUE and CUE2. */
+/* The knob widgets' event handler (their vtable, 0x0814af94): as before, then a second tap (event
+ * 0x169) on the TRACK page's CUE knob in Mono, once the encoders are already on the sends row, flips
+ * it between CUE and CUE2. The first tap only moves the encoders, as on stock. */
 int rt_knob_event(uint8_t *knob, const uint16_t *ev)
 {
-    int tap = ev[0] == EV_TOUCH && *(const int32_t *)(ev + 6) == 0 && knob[KNOB_TOUCHING]
-              && *(int32_t *)(knob + KNOB_DRAG) == 0;
+    uint8_t *cue = track_cue_knob();
+    int again = ev[0] == EV_TAP && knob == cue && cue &&
+                *(uint32_t *)(cue - TRACK_CUE_KNOB + TRACK_BANK) == BANK_SENDS;
     int r = knob_event(knob, ev);
-    if (tap && knob == track_cue_knob() && cue_mono()) {
+    if (again && cue_mono()) {
         uint16_t ch = *(uint16_t *)(knob + KNOB_CHANNEL);
         uint16_t id = *(uint16_t *)(knob + KNOB_ID) == ID_CUEB ? ID_CUE : ID_CUEB;
         int v = 0;

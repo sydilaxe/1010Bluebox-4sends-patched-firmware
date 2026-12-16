@@ -537,14 +537,19 @@ class Screens(unittest.TestCase):
 
     ROOT = 0x31000000           # the interface's pages (the firmware keeps the pointer at 0x3000d9fc)
     KNOB = ROOT + 0x2AE18 + 0xD6A8
+    BANK = ROOT + 0x2AE18 + 0xEBBC  # the encoders' row: 1 = the sends row
 
-    def track(self, mono, shows):
+    def bank(self, row):
+        self.e.w32(self.BANK, row)
+
+    def track(self, mono, shows, bank=1):
         e = self.e
         e.uc.mem_map(self.ROOT, 0x50000)
         e.w32(0x3000D9FC, self.ROOT)
         self.cue_mode(mono)
         e.uc.mem_write(self.KNOB + 0x32, struct.pack("<H", 2))       # track 3's
         e.uc.mem_write(self.KNOB + 0x94, struct.pack("<H", shows))
+        self.bank(bank)
         # track 3's settings: CUE 500, CUE B 640
         entries = 0x30031000
         e.uc.mem_write(entries, struct.pack("<HxxiHxxi", 0x15D, 500, ID_CUEB, 640))
@@ -569,34 +574,37 @@ class Screens(unittest.TestCase):
                 self.assertEqual({r: e.reg(r) for r in keep}, keep, (mono, hex(shows), site))
                 self.assertEqual(e.reg("sp"), sp)              # lr: the refresh doesn't use it there
 
-    def knob_event(self, knob, kind, value, touching=1, drag=0):
+    def knob_event(self, knob, kind, value=0):
         e = self.e
-        e.uc.mem_write(knob + 0x2D4, bytes([touching]))
-        e.w32(knob + 0x2D8, drag)
         ev = 0x30032000
         e.uc.mem_write(ev, struct.pack("<H10xi", kind, value))
         self.calls = []
         e.call(SYM4["rt_knob_event"], knob, ev)
 
-    def test_tap_on_track_cue_knob_flips_it(self):
+    def test_first_tap_only_moves_the_encoders(self):
+        self.track(1, 0x15D, bank=0)
+        self.knob_event(self.KNOB, 0x169)
+        self.assertEqual([c[0] for c in self.calls], ["knob_event"])
+
+    def test_second_tap_on_track_cue_knob_flips_it(self):
         self.track(1, 0x15D)
-        self.knob_event(self.KNOB, 0x168, 0)
+        self.knob_event(self.KNOB, 0x169)
         self.assertEqual(self.calls, [("knob_event", self.KNOB, 0x30032000), ("knob_show", self.KNOB, ID_CUEB, 640, 1)])
         self.e.uc.mem_write(self.KNOB + 0x94, struct.pack("<H", ID_CUEB))
-        self.knob_event(self.KNOB, 0x168, 0)
+        self.knob_event(self.KNOB, 0x169)
         self.assertEqual(self.calls[1], ("knob_show", self.KNOB, 0x15D, 500, 1))
 
     def test_no_flip_otherwise(self):
         self.track(1, 0x15D)
         other = self.KNOB - 0x3D0
-        for knob, kind, value, touching, drag in ((self.KNOB, 0x168, 0, 1, 7),      # turned
-                                                  (self.KNOB, 0x168, 1, 0, 0),      # touch down
-                                                  (self.KNOB, 0x167, 3, 1, 0),      # a turn
-                                                  (other, 0x168, 0, 1, 0)):         # another knob
-            self.knob_event(knob, kind, value, touching, drag)
-            self.assertEqual([c[0] for c in self.calls], ["knob_event"], (hex(knob), kind, value, drag))
+        for knob, kind, value in ((self.KNOB, 0x168, 0),      # touch released
+                                  (self.KNOB, 0x168, 1),      # touch down
+                                  (self.KNOB, 0x167, 3),      # a turn
+                                  (other, 0x169, 0)):         # another knob tapped
+            self.knob_event(knob, kind, value)
+            self.assertEqual([c[0] for c in self.calls], ["knob_event"], (hex(knob), kind, value))
         self.cue_mode(0)                                         # Stereo
-        self.knob_event(self.KNOB, 0x168, 0)
+        self.knob_event(self.KNOB, 0x169)
         self.assertEqual([c[0] for c in self.calls], ["knob_event"])
 
     def test_cue_b_faders_get_cues_colour(self):
@@ -621,7 +629,7 @@ class RealFirmware(unittest.TestCase):
                          pb.build(self.data, M, ADDONS, "patched", "metrics"))
 
     def test_bcd_device_and_version(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0173)
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0174)
         self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF06 - BASE], b"1.5.4r")
 
     def test_hooks_replace_what_the_official_file_holds(self):

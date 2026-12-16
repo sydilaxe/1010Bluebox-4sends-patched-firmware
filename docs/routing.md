@@ -1,8 +1,8 @@
 # Routing add-on: how it hooks the audio engine
 
 The routing add-on (`addons/routing.json`, built from `src/rt_m7.c` and `src/rt_m4.c` by
-`tools/routing_build.py`) goes on top of latency patch 1.1.4. Version 0.2.3 has **split cue**: the audio
-path (0.1.0) and the screens to set it. It reports `bcdDevice` 1.73 and shows **1.5.4r**.
+`tools/routing_build.py`) goes on top of latency patch 1.1.4. Version 0.2.4 has **split cue**: the audio
+path (0.1.0) and the screens to set it. It reports `bcdDevice` 1.74 and shows **1.5.4r**.
 
 Addresses are flash addresses in the official desktop 1.5.2 `BLUEBOX.BIN` (the file's first byte is at
 `0x08040000`). Everything below was read from that file.
@@ -48,7 +48,7 @@ from the strip's own CUE records every block.
 | `0x08051f74` (final stage, phones right) | `bl 0x08055c5c` (copy) | `bl rt_phones_hook`: the copy, then in Mono rewrites both phones channels. The CUE B bus is used once: a block the mixer didn't refill gives silence, not a repeat |
 | `0x0804f9a6` (channel strip, level for the screens) | `vldr s1, [r4, #0x30]` | `bl rt_level_hook`: when the MIXER page shows CUE B (mixer `+0xe6c` = `0x1d9`), the track's CUE B value; the page's faders are drawn from this level, so without it CUE B's faders didn't move |
 | `0x0806aa00` (output node vtable, process) | `0x0804e21d` | `rt_out`: notes the node's address (phones level, Phones Src), then the official process |
-| `0x0807623c` | `bcdDevice` 1.60 | 1.73 (0.2.0-0.2.2 were 1.70-1.72) |
+| `0x0807623c` | `bcdDevice` 1.60 | 1.74 (0.2.0-0.2.3 were 1.70-1.73) |
 | `0x080dff00` | "1.5.3u" | "1.5.4r" |
 
 The code is at `0x080d0000` (under 1 KB, room to `0x080d4000`), clear of the patch's routines
@@ -68,7 +68,7 @@ How the interface core keeps settings, as far as split cue needs it:
 | Save, load | `0x08120b84`, `0x08120c..` | every entry of a set whose id has a key; load starts from the defaults, so an older project gets CUE B 0 and CUE Mode Stereo |
 | Project apply | `0x08125630` | after defaults or a load, resends every entry of the track sets and of MAIN's to the audio core |
 | MAIN's rows | `0x0814ae70`, u16 ids, zero-terminated, room for 68 | what MAIN → B lists (`0x08121cf4`) |
-| TRACK page | interface root `*0x3000d9fc` `+0x2ae18`; refresh `0x08132900`; encoders event `0x32` (`0x08133194`) | knobs (`0x3d0`-byte widgets, class vtable `0x0814af64`): FX1 `+0xcf08`, FX2 `+0xd2d8`, CUE `+0xd6a8`, OUT2 `+0xda78`, OUT3 `+0xde48`. A knob: `+0x32` track, `+0x94` setting id, `+0x98` value, `+0x2d4` touching, `+0x2d8` this touch's turn. Events: `0x167` turn, `0x168` touch (1) / release (0) |
+| TRACK page | interface root `*0x3000d9fc` `+0x2ae18`; refresh `0x08132900`; encoders event `0x32` (`0x08133194`) | knobs (`0x3d0`-byte widgets, class vtable `0x0814af64`): FX1 `+0xcf08`, FX2 `+0xd2d8`, CUE `+0xd6a8`, OUT2 `+0xda78`, OUT3 `+0xde48`. A knob: `+0x32` track, `+0x94` setting id, `+0x98` value, `+0x2d4` touching, `+0x2d8` this touch's turn. Events: `0x167` turn, `0x168` touch (1) / release (0), `0x169` tap (the knob posts `0x16a` to its page, which moves the encoders to the knob's row: `0x08132e38` sets `+0xebbc`, 1 = the sends row, 0 = the top row; a tap on a knob whose row is already selected does nothing) |
 | MIXER page | setup `0x0812e54c(page, mode)`, select `0x0812e2e0(page, index)` | `+0xd26c` mode (1 = sends); `+0xd270 + mode × 4` the selected index; `+0xbca0` the selected setting id; buttons `+0xbcc4 + i × 0xa0`, three rows `0x3c0` apart (sends: rows 1 and 2), labels `0x0813820c`, lit `0x08138220`. Sends index → id at `0x0814b7e8`: Pan, FX1, FX2, CUE, OUT2, OUT3, then two free. A fader shows any id through the getter (`0x0812dde8`); its colour comes from a switch on the id (CUE 2, OUT2 3, OUT3 4) |
 
 | Site | Was | Now |
@@ -80,7 +80,7 @@ How the interface core keeps settings, as far as split cue needs it:
 | `0x0814b7f4` (sends index 6) | 0 | CUE B |
 | `0x0812e4d8` (MIXER, a sends button) | `bl 0x0812e2e0` | `bl rt_select_button`: in Mono, CUE pressed while CUE is shown selects index 6 (CUE B) |
 | `0x0812e6a4` (MIXER setup, reselect) | `bl 0x0812e2e0` | `bl rt_select`: index 6 only in Mono (else CUE); the CUE button reads "CUE2" and stays lit while CUE B is shown |
-| `0x0814af94` (knob widgets' vtable, events) | `0x08127e99` | `rt_knob_event`: the official handler, then a tap (touch released with no turn: `+0x2d8` still 0) on the TRACK page's CUE knob in Mono rebinds it to CUE2 or back (`0x08127b84`) |
+| `0x0814af94` (knob widgets' vtable, events) | `0x08127e99` | `rt_knob_event`: the official handler, then a second tap (event `0x169`, with `+0xebbc` already 1 before it) on the TRACK page's CUE knob in Mono rebinds it to CUE2 or back (`0x08127b84`) |
 | `0x08132ac8`, `0x08132aea`, `0x08132afc` (TRACK refresh, CUE knob) | `movw r3/r1/r2, #0x15d` | `bl rt_track_id_r3/r1/r2`: CUE2 while the knob shows it in Mono, else CUE; other registers kept |
 | `0x0812dfa0` (MIXER fader colour) | `bhs.w 0x0812ddfc` (ids `0x174` and up) | `bhs.w rt_fader_hook`: CUE B gets CUE's colour, then the same return |
 
