@@ -416,3 +416,21 @@ int rt_def_max(unsigned id)
         return chan_count();
     return (uint8_t)(r[2] - 5) <= 1 ? *(int *)(r + 0xc) - 1 : *(int *)(r + 0x14);
 }
+
+/* Recording: at arm/start (0x081248f8) the firmware reads each rec-enabled track's Source and makes no
+ * file for Source None; otherwise it makes the file mono for In L / In R, stereo for In. The USB In
+ * track plays the USB return in stereo whatever its Source, so it records as if its Source were a
+ * stereo input (the audio core records the track itself, not the port). */
+#define set_value FW(int (*)(void *, unsigned), 0x08120234u)
+#define ID_SOURCE 0x112u
+int rt_rec_source(void *set, unsigned id)
+{
+    int v = set_value(set, id);
+    const uint16_t ch = CH_MAIN, uid = ID_USB_IN;
+    int usb = 0;
+    unsigned off = (unsigned)set - ((unsigned)SETTINGS + 0xc08u);
+    if (id != ID_SOURCE || off >= 12u * 0x30u || off % 0x30u)
+        return v;
+    get_setting(SETTINGS, &ch, &uid, &usb);
+    return usb > 0 && (unsigned)usb == off / 0x30u + 1u ? 1 : v;
+}

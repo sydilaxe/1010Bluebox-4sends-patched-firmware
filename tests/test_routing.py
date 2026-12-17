@@ -757,6 +757,21 @@ class Screens(unittest.TestCase):
         self.assertEqual(count(0x150), 0, "no definition")
         self.assertEqual(count(0x20B), 0, "past the table")
 
+    def test_usb_in_track_records_in_stereo(self):
+        e = self.e
+        track_set = lambda t: SETTINGS + 0xC08 + t * 0x30  # noqa: E731
+        for t, src in ((7, 0), (6, 0), (2, 2)):          # track 8 None, 7 None, 3 In 1 L
+            entries = 0x30031000 + t * 0x100
+            e.uc.mem_write(entries, struct.pack("<Hxxi", 0x112, src))
+            e.uc.mem_write(track_set(t), struct.pack("<IIBxHH", 0, entries, 1, 1, 0x44))
+        rec = lambda t, i=0x112: (e.call(SYM4["rt_rec_source"], track_set(t), i), e.reg("r0"))[1]  # noqa: E731
+        self.assertEqual((rec(7), rec(6), rec(2)), (0, 0, 2), "USB In OFF: the Source as set")
+        self.usb_in(8)
+        self.assertEqual((rec(7), rec(6), rec(2)), (1, 0, 2), "USB In 8: track 8 records as a stereo input")
+        self.usb_in(3)
+        self.assertEqual((rec(7), rec(2)), (0, 1), "In 1 L on the USB In track: stereo too")
+        self.assertEqual(rec(2, 0x163), 0, "other settings as stock")
+
     def test_usb_in_track_meter_is_stereo(self):
         e = self.e
         for setting, track, mono, want in ((8, 7, 1, 0), (8, 6, 1, 1), (0, 7, 1, 1), (8, 7, 0, 0), (3, 2, 1, 0)):
@@ -1044,12 +1059,12 @@ class RealFirmware(unittest.TestCase):
                          pb.build(self.data, M, ADDONS, "patched", "metrics"))
 
     def test_bcd_device_and_version(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0188)
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0190)
         self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF06 - BASE], b"1.6SU\0")
 
     def test_hooks_replace_what_the_official_file_holds(self):
         hooks = [p for p in RT["patches"] if "asm_old" in p or p["group"] == "Split cue screens"]
-        self.assertEqual(len(hooks), 34)
+        self.assertEqual(len(hooks), 35)
         patched = pb.build(self.data, M, ADDONS, "patched")
         for p in hooks:
             a = int(p["address"], 16) - BASE
