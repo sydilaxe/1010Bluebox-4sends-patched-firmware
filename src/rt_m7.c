@@ -75,6 +75,8 @@ struct rt_state {
     struct bus usbin;
     uint32_t pad4;
     float il[MAXF], ir[MAXF];
+    /* the USB clock loop */
+    uint32_t fb_hold;             /* this 1.6 s window, playback ran short: don't integrate it */
 };
 _Static_assert(sizeof(struct send) == 0x18, "send record");
 _Static_assert(sizeof(struct bus) == 0x14, "bus");
@@ -95,6 +97,13 @@ _Static_assert(sizeof(struct rt_state) <= 0xc00, "state fits its RAM");
 #define out_process FW(unsigned (*)(uint8_t *, void *), 0x0804e21cu)
 #define in_process  FW(unsigned (*)(uint8_t *, void *), 0x0804d1d8u)
 #define in_bus      FW(struct bus *(*)(void *, unsigned), 0x08053330u)
+#define ring_fill   FW(int (*)(const void *), 0x08065ddcu)
+
+#define PB_RING     (*(void *volatile *)0x240001d8u)  /* the USB playback ring */
+#define PB_SILENT   (*(volatile uint32_t *)0x24009490u) /* engine blocks played silent, this window */
+#define PB_SHORT    48                /* frames: one USB packet */
+struct rt_state;
+static void fb_watch(struct rt_state *s);
 
 #define IN_COUNT 0x1a0u               /* input node: tracks */
 #define IN_REC0 0x20u                 /* records of 0x20: +0 port (0-5), +4 kind (0 none, 1 L, 2 R, 3 stereo) */
@@ -183,6 +192,7 @@ void rt_mix(uint8_t *mixer, void *ctx)
         rt_event(s, &e);
 
     s->in_fresh = 0;                  /* this block's USB return is used up (rt_rcv_port runs first) */
+    fb_watch(s);
     /* USB In: the chosen track's strip takes a stereo source, whatever its own Source says */
     if (s->mix_forced && s->mix_forced != s->usb_track) {
         mixer[MIX_STRIP0 + (s->mix_forced - 1) * STRIP_SIZE + 6] = (uint8_t)s->mix_kind;
@@ -419,6 +429,48 @@ __attribute__((naked)) void rt_route_hook(void)
         "ldr r12, =0x08051a8d\n"
         "bx r12\n"
         ".ltorg\n");
+}
+
+/* The USB clock loop's integrator follows the bluebox's clock against the host's. When the host stops
+ * sending for a while (a stall: tens of ms, packets lost), the ring runs short and the loop's error is
+ * the lost packets, not the clocks: integrated, it winds the integrator up to its limit, and the ring
+ * then overshoots and swings for 20 s and more after each stall. Each block, note a window in which the
+ * ring ran short (under a packet) or the engine played silence; the window's end then leaves the
+ * integrator as it was (rt_fb_integ_hook). The proportional term still refills the ring. */
+static void fb_watch(struct rt_state *s)
+{
+    const void *ring = PB_RING;
+    if (PB_SILENT || (ring && ring_fill(ring) < PB_SHORT))
+        s->fb_hold = 1;
+}
+
+/* At 0x08065d16 (the feedback window's end, in the USB interrupt), in place of the patch's
+ * "bl 0x080dff54": r4 = the integrator's address, r3 = its value; less the step the next instruction
+ * adds (r6 >> 3), so it stays as it was, when the ring's free space (r1, frames) is over 352 (the host
+ * not sending, as 0x080dff54) or this window ran short. Then a new window starts. */
+__attribute__((naked)) void rt_fb_integ_hook(void)
+{
+    __asm volatile(
+        "push {r0, r1}\n"
+        "movw r4, #0x9418\n"
+        "movt r4, #0x2400\n"
+        "ldr r3, [r4]\n"
+        "ldr r0, =%[hold]\n"
+        "ldr r1, [r0]\n"
+        "cmp r1, #0\n"
+        "mov.w r1, #0\n"
+        "str r1, [r0]\n"
+        "pop {r0, r1}\n"
+        "bne 1f\n"
+        "cmp r1, #352\n"
+        "ble 2f\n"
+        "1:\n"
+        "sub.w r3, r3, r6, asr #3\n"
+        "2:\n"
+        "bx lr\n"
+        ".ltorg\n"
+        :
+        : [hold] "i"(RT_STATE + __builtin_offsetof(struct rt_state, fb_hold)));
 }
 
 /* At 0x0804fd96, in place of "movs r1, #0xd; mov r0, r7": r6 is the mixer, r7 the context. */

@@ -372,3 +372,47 @@ __attribute__((naked)) void rt_meter_track_hook(void)
         "bx r12\n"
         ".ltorg\n");
 }
+
+/* USB In's list shows only the project's tracks: OFF, 1 to Chan Count (0x113, MAIN, 6-12). The screens
+ * ask the definitions table for a list's length (0x08136094) and its last value (0x081360f4); both are
+ * replaced by these, which answer for USB In from Chan Count and otherwise as the originals. */
+#define ID_CHAN_COUNT 0x113u
+#define DEFS (*(uint8_t *volatile *)0x3001eb30u)
+#define DEF_LAST 0x20au
+
+static int chan_count(void)
+{
+    const uint16_t ch = CH_MAIN, id = ID_CHAN_COUNT;
+    int v = 0;
+    get_setting(SETTINGS, &ch, &id, &v);
+    return v >= 1 && v <= 12 ? v : 12;
+}
+
+static uint8_t *def_rec(unsigned id)
+{
+    uint8_t *t = DEFS;
+    if (!t || id > DEF_LAST)
+        return 0;
+    uint8_t *r = t + id * 0x1c;
+    return *(uint16_t *)r ? r : 0;
+}
+
+int rt_def_count(unsigned id)
+{
+    uint8_t *r = def_rec(id);
+    if (!r)
+        return 0;
+    if (id == ID_USB_IN)
+        return chan_count() + 1;
+    return *(int *)(r + 0xc);
+}
+
+int rt_def_max(unsigned id)
+{
+    uint8_t *r = def_rec(id);
+    if (!r)
+        return 0;
+    if (id == ID_USB_IN)
+        return chan_count();
+    return (uint8_t)(r[2] - 5) <= 1 ? *(int *)(r + 0xc) - 1 : *(int *)(r + 0x14);
+}
