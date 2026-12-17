@@ -40,8 +40,8 @@ full-speed PHY, and the H7 needs an external ULPI PHY for high speed, which the 
 packet carries: 49 frames out (the host's largest with feedback just above 48 kHz), 288 + 6 in. The
 firmware already opens the capture endpoint with 294 (`0x08065162`). A USB 2 hub's transaction
 translator budgets full-speed isochronous time from these numbers, so less is reserved. **And it
-reports `bcdDevice` 1.60**, so a host can tell the firmware apart. Each patch build gets its own
-number (1.53 was patch 1.1.0, 1.54 was 1.1.1, 1.56 was 1.1.2, 1.58 was 1.1.3, 1.60 is 1.1.4).
+reports `bcdDevice` 1.62**, so a host can tell the firmware apart. Each patch build gets its own
+number (1.53 was patch 1.1.0, 1.54 was 1.1.1, 1.56 was 1.1.2, 1.58 was 1.1.3, 1.60 was 1.1.4, 1.62 is 1.1.5).
 
 ## The two rings
 
@@ -65,8 +65,14 @@ write a block (capture) `0x08065e0c`. The capture writer drops what doesn't fit 
 ### SET_INTERFACE (`0x08065040`, `0x08065130` capture, `0x080651fa` playback)
 
 The ring is cleared, the read index set to 0 and the write index to **half the ring**: 192 frames
-(4 ms) of silence before the first sample. **The patch makes that a quarter, 96 frames**
-(`asrs r0, r0, #1` to `#2` at `0x08065146` and `0x08065210`).
+(4 ms) of silence before the first sample. **The patch makes that a quarter, 96 frames, for capture**
+(`asrs r0, r0, #1` to `#2` at `0x08065146`). **For playback it starts at 144 frames** (1.1.5; 96 from
+1.1.0 to 1.1.4), the level the feedback loop holds, so a stream doesn't open 48 frames short and the
+loop has no start-up transient to correct. 3/8 of the ring doesn't fit the three 16-bit instructions
+there (`it lt; addlt r0, r2, #1; asrs r0, r0, #1`, a signed halving), so `0x0806520c`–`0x08065211`
+become `movs r0, #0x6c; lsls r0, r0, #3; nop`: 0x360 bytes. The ring is always 0x900 bytes
+(`0x08064f86`); `r2` keeps its size for the memset (`0x08068808`) that follows, and the flags these set
+are overwritten before anything reads them.
 
 ### Playback: OUT packets (`0x080657b8`)
 
@@ -170,7 +176,7 @@ trip at 64 frames, 3 periods, was 19.6 ms with the stock firmware, so about half
 
 **Don't edit it in place.** The linker merged the string `"2"` into its tail: `0x08146bd4` is also the
 `"2"` in option lists (`OFF 1 2 3 4 5 6`, from the table at `0x0814bf54`) and a keypad
-(`0x0814c790`, `0x0814ca00`). Changing the last digit changes those too. The patch writes `"1.5.3u"`
+(`0x0814c790`, `0x0814ca00`). Changing the last digit changes those too. The patch writes `"1.5.4u"` (`"1.5.3u"` up to 1.1.4)
 at `0x080dff00`, in the empty gap, and points the three literals at it. The UI core reads that gap
 too: Cobalt runs its UI code from it.
 

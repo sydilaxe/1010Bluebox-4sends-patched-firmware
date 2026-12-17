@@ -23,6 +23,9 @@
  * then), and in Mono pressing OUT3 while OUT3 is shown switches to USB (sends index 7). On the TRACK
  * page the OUT3 knob shows USB in Stereo, and in Mono a second tap flips it between OUT3 and USB.
  *
+ * USB In (0x1dd, MAIN, OFF / 1-12, "usbintrack", under USB Rcv): the track that hears the USB return
+ * (the audio core does the rest).
+ *
  * Firmware routines are called at their addresses; docs/routing.md lists them. No state of its own:
  * everything is read from the firmware's settings, the page objects and the knob.
  */
@@ -33,6 +36,7 @@
 #define ID_USB 0x1dbu
 #define ID_USB_TYPE 0x1dcu
 #define ID_USB_SEND 0x203u
+#define ID_USB_IN 0x1ddu
 #define ID_OUT2_MODE 0x18cu
 #define ID_OUT3 0x15fu
 #define CH_MAIN 0x0cu
@@ -82,6 +86,7 @@
 static const char *const cue_modes[] = {"Stereo", "Mono"};
 static const char *const usb_types[] = {"Pre Fader", "Post Fader"};
 static const char *const usb_sends[] = {"MAIN", "CUE", "OUT2", "BUS"};
+static const char *const usb_in_tracks[] = {"OFF", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"};
 
 /* At 0x08135fec, in place of the defs builder's last definition (0x117): makes it, then ours. */
 void rt_defs(void *table, unsigned id, unsigned type, const char *label, int min, int max, const char *key)
@@ -92,6 +97,7 @@ void rt_defs(void *table, unsigned id, unsigned type, const char *label, int min
     def_value(table, ID_USB, TYPE_SEND, "USB:", 0, 1000, "usbsend");
     def_list(table, ID_USB_TYPE, "USB Bus:", usb_types, 2, "usbmixtype");
     def_list(table, ID_USB_SEND, "USB Send:", usb_sends, 4, "usbsendsrc");  /* stock's, plus BUS */
+    def_list(table, ID_USB_IN, "USB In:", usb_in_tracks, 13, "usbintrack");
 }
 
 /* At 0x08120534, the last of a track's defaults (0x173): then CUE B, off. */
@@ -108,6 +114,7 @@ void rt_main_defaults(void *set, unsigned id, int value)
     set_add(set, id, value);
     set_add(set, ID_CUE_MODE, 0);
     set_add(set, ID_USB_TYPE, 1);                 /* Post Fader */
+    set_add(set, ID_USB_IN, 0);                   /* OFF */
 }
 
 static int cue_mono(void)
@@ -123,14 +130,14 @@ static int out2_mono(void)
     const uint16_t ch = CH_MAIN, id = ID_OUT2_MODE;
     int v = 0;
     get_setting(SETTINGS, &ch, &id, &v);
-    return v != 0;
+    return v == 0;                                /* OUT 2 Mode: 0 Mono, 1 Stereo */
 }
 
-/* A button's "shown" (its vtable +0x2c), as the page's setup hides OUT3 in Stereo. */
-static void button_show(uint8_t *b, int on)
+/* A button's "off" (its vtable +0x2c: 1 hides it), as the page's setup turns OUT3 off in Stereo. */
+static void button_off(uint8_t *b, int off)
 {
-    void (*show)(uint8_t *, int) = *(void (**)(uint8_t *, int))(*(uint8_t **)b + 0x2c);
-    show(b, on);
+    void (*set)(uint8_t *, int) = *(void (**)(uint8_t *, int))(*(uint8_t **)b + 0x2c);
+    set(b, off);
 }
 
 /* The OUT3 buttons: "USB" while USB is selected or OUT 2 Mode is Stereo (then shown: the page hid
@@ -142,7 +149,7 @@ static void usb_button(uint8_t *page, int usb, int sends)
     for (unsigned row = 1; row < 3; row++) {
         button_label(b + row * ROW_SIZE, usb || stereo ? "USB" : "OUT3");
         if (stereo)
-            button_show(b + row * ROW_SIZE, 1);
+            button_off(b + row * ROW_SIZE, 0);
     }
     if (usb && sends)
         for (unsigned row = 0; row < 3; row++)
@@ -321,3 +328,47 @@ TRACK_ID_HOOK(rt_track_id_r2, rt_track_cue_id, r2, "r0, r1, r3, r4")
 TRACK_ID_HOOK(rt_track_out3_r3, rt_track_out3_id, r3, "r0, r1, r2, r4")
 TRACK_ID_HOOK(rt_track_out3_r1, rt_track_out3_id, r1, "r0, r2, r3, r4")
 TRACK_ID_HOOK(rt_track_out3_r2, rt_track_out3_id, r2, "r0, r1, r3, r4")
+
+/* Meters: the screens draw a track's meter in mono or stereo from its Source (mono for In L / In R).
+ * The USB In track plays the USB return in stereo whatever its Source says, so its meter is stereo. */
+unsigned rt_meter_mono(unsigned mono, unsigned track)
+{
+    const uint16_t ch = CH_MAIN, id = ID_USB_IN;
+    int v = 0;
+    if (!mono)
+        return 0;
+    get_setting(SETTINGS, &ch, &id, &v);
+    return v > 0 && (unsigned)v == track + 1 ? 0u : mono;
+}
+
+/* MIXER page, at 0x0812c768, in place of "bl 0x0812d44a" (r0 the strip, r1 mono, r4 -> the track). */
+__attribute__((naked)) void rt_meter_mixer_hook(void)
+{
+    __asm volatile(
+        "push {r0, lr}\n"
+        "mov r0, r1\n"
+        "ldrh r1, [r4]\n"
+        "bl rt_meter_mono\n"
+        "mov r1, r0\n"
+        "pop {r0, lr}\n"
+        "ldr r12, =0x0812d44b\n"
+        "bx r12\n"
+        ".ltorg\n");
+}
+
+/* TRACK page, at 0x08132f5e, in place of "bl 0x0814155e" (r0 the meter, r1 mono, r4 the page, whose
+ * +0xbc9c is the track). */
+__attribute__((naked)) void rt_meter_track_hook(void)
+{
+    __asm volatile(
+        "push {r0, lr}\n"
+        "mov r0, r1\n"
+        "add r1, r4, #0xbc00\n"
+        "ldrh r1, [r1, #0x9c]\n"
+        "bl rt_meter_mono\n"
+        "mov r1, r0\n"
+        "pop {r0, lr}\n"
+        "ldr r12, =0x0814155f\n"
+        "bx r12\n"
+        ".ltorg\n");
+}

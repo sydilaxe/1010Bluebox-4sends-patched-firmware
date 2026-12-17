@@ -1,8 +1,8 @@
 {
   "name": "bluebox USB latency patch",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "firmware": "1010music bluebox desktop 1.5.2",
-  "shows": "1.5.3u",
+  "shows": "1.5.4u",
   "base": "0x08040000",
   "size": 1102620,
   "stock_sha256": "38a7944c9eed15dac18e2dac89e7574c9112f60b20324d77a4c26ba522607126",
@@ -18,12 +18,30 @@
     },
     {
       "group": "USB rings",
+      "address": "0x0806520c",
+      "old": "b8bf",
+      "new": "6c20",
+      "asm_old": "it lt",
+      "asm_new": "movs r0, #0x6c",
+      "what": "Playback ring pre-fill on SET_INTERFACE (1.1.5): the write index starts at 144 frames (0x360 bytes), the target the feedback loop holds, instead of 96 (1.1.0 to 1.1.4) or half the ring, 192 (official). Starting below the target made each stream open with the ring 48 frames short: the first windows asked for up to ~15 Hz more and the ring overshot before settling. The official code halved the size with rounding (\"it lt; addlt r0, r2, #1; asrs r0, r0, #1\"); 3/8 of the ring doesn't fit in those three 16-bit slots, so the patch loads the constant: 0x6c here. The ring is always 0x900 bytes (0x08064f86), and r2 keeps the size for the memset that follows. The flags these set are dead (the next flag-setting instruction comes before any reader)."
+    },
+    {
+      "group": "USB rings",
+      "address": "0x0806520e",
+      "old": "501c",
+      "new": "c000",
+      "asm_old": "adds r0, r2, #1",
+      "asm_new": "lsls r0, r0, #3",
+      "what": "The same pre-fill: 0x6c << 3 = 0x360 bytes, 144 frames. (The old instruction is an ADDLT inside the IT block above; decoded alone it reads as ADDS.)"
+    },
+    {
+      "group": "USB rings",
       "address": "0x08065210",
       "old": "4010",
-      "new": "8010",
+      "new": "00bf",
       "asm_old": "asrs r0, r0, #1",
-      "asm_new": "asrs r0, r0, #2",
-      "what": "Playback ring pre-fill on SET_INTERFACE: half the ring becomes a quarter (192 to 96 frames)."
+      "asm_new": "nop",
+      "what": "The same pre-fill: the halving is no longer needed. 1.1.0 to 1.1.4 made it asrs #2 (a quarter, 96 frames)."
     },
     {
       "group": "USB rings",
@@ -74,29 +92,29 @@
       "group": "Version",
       "address": "0x080dff00",
       "old": "0000000000000000",
-      "new": "312e352e33750000",
-      "what": "The text \"1.5.3u\", written into the empty gap between the two cores' images (all zero from 0x0808a0d0 to 0x080e0000, nothing points into it). The official \"1.5.2\" string stays: its last byte is also the \"2\" in option lists and a keypad, merged by the linker."
+      "new": "312e352e34750000",
+      "what": "The text \"1.5.4u\", written into the empty gap between the two cores' images (all zero from 0x0808a0d0 to 0x080e0000, nothing points into it). The official \"1.5.2\" string stays: its last byte is also the \"2\" in option lists and a keypad, merged by the linker."
     },
     {
       "group": "Version",
       "address": "0x081315a0",
       "old": "d06b1408",
       "new": "00ff0d08",
-      "what": "TOOLS screen version label (UI core, at 0x0813149c): points at \"1.5.3u\" instead of \"1.5.2\"."
+      "what": "TOOLS screen version label (UI core, at 0x0813149c): points at \"1.5.4u\" instead of \"1.5.2\"."
     },
     {
       "group": "Version",
       "address": "0x0813a1f4",
       "old": "d06b1408",
       "new": "00ff0d08",
-      "what": "Version label (UI core, at 0x0813a1b2, x 200, 120 pixels wide): points at \"1.5.3u\"."
+      "what": "Version label (UI core, at 0x0813a1b2, x 200, 120 pixels wide): points at \"1.5.4u\"."
     },
     {
       "group": "Version",
       "address": "0x08141ab4",
       "old": "d06b1408",
       "new": "00ff0d08",
-      "what": "Start-up screen version label (UI core, at 0x08141a8a, x 200, 120 pixels wide): points at \"1.5.3u\"."
+      "what": "Start-up screen version label (UI core, at 0x08141a8a, x 200, 120 pixels wide): points at \"1.5.4u\"."
     },
     {
       "group": "Capture ring",
@@ -225,8 +243,8 @@
       "group": "Descriptors",
       "address": "0x0807623c",
       "old": "1301",
-      "new": "6001",
-      "what": "Device release (bcdDevice) 1.13 -> 1.60, so a host can tell the patched firmware, and each patch build, from the official one."
+      "new": "6201",
+      "what": "Device release (bcdDevice) 1.13 -> 1.62, so a host can tell the patched firmware, and each patch build, from the official one."
     }
   ]
 }

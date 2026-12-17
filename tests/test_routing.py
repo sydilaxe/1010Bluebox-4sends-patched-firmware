@@ -51,7 +51,7 @@ S_UL = S_USB + 0x18 * 12
 S_UR = S_UL + 4 * 64
 RET = 0x08000100
 ID_CUEB, ID_CUE_MODE, T_GLOBAL = 0x1D9, 0x1DA, 0x18
-ID_USB, ID_USB_TYPE = 0x1DB, 0x1DC
+ID_USB, ID_USB_TYPE, ID_USB_IN = 0x1DB, 0x1DC, 0x1DD
 N = 32
 
 # where the test builds the engine's objects
@@ -456,6 +456,113 @@ class SplitCue(unittest.TestCase):
         self.assertAlmostEqual(self.level_reported(ID_USB, 1), value, places=6)
         self.assertLess(self.level_reported(ID_USB, 0), -60.0)
 
+    # the USB return as a track's input ----------------------------------------------------------
+
+    INNODE = 0x24036000         # input node: records of 0x20 from +0x20 (+0 port, +4 kind), count +0x1a0
+
+    def in_node(self):
+        e = self.e
+        e.uc.mem_write(self.INNODE, b"\0" * 0x1A4)
+        e.w32(self.INNODE + 0x18, 0x13)                       # its queue: empty
+        e.w32(self.INNODE + 0x1A0, 3)
+        for t in range(12):                                   # as its constructor (0x0804d174) does
+            e.call(0x08052100, self.INNODE + 0x28 + t * 0x20)
+            e.call(0x0805216C, self.INNODE + 0x28 + t * 0x20, 1)
+            e.wf(self.INNODE + 0x28 + t * 0x20 + 4, [1.0, 0.0])           # input gain 0 dB
+            e.uc.mem_write(self.INNODE + 0x28 + t * 0x20 + 0xC, b"\0")
+            e.wf(self.INNODE + 0x28 + t * 0x20 + 0x10, [1.0, 1.0])
+        rec = self.INNODE + 0x20 + 0x20                       # track 2: In1 left
+        e.w32(rec, 0)
+        e.uc.mem_write(rec + 4, b"\x01")
+
+    def usb_rcv(self, play_l, play_r):
+        """USB Rcv's three reads, as the routine makes them, then the USB playback written where the
+        routine's table (its copy, on its stack) says port 0's two channels are."""
+        e = self.e
+        obj = e.buffer()
+        e.uc.mem_write(obj, b"\0" * 0x600)                    # USB Rcv OFF
+        e.reg("r3", obj)
+        e.reg("lr", 0x0804C6C5)
+        e.run(0x0804C6C0, 0x0804C6C4)
+        on = e.reg("r4")
+        e.reg("lr", 0x0804C6E9)
+        e.run(0x0804C6E4, 0x0804C6E8)
+        mask = e.reg("r2")
+        sp = e.reg("sp")
+        p0l, p0r = e.buffer([5.0] * 64), e.buffer([5.0] * 64)  # the real port 0's channels
+        e.w32(sp + 0x8, p0l)                                 # port 0: left at sp + 8, right at sp + 0xc
+        e.w32(sp + 0xC, p0r)
+        e.reg("r6", N)
+        e.reg("lr", 0x0804C6FF)
+        e.run(0x0804C6FA, 0x0804C6FE)
+        port = e.reg("r1")
+        dl, dr = e.r32(sp + 0x8), e.r32(sp + 0xC)
+        if on and dl != p0l:
+            e.wf(dl, play_l)
+            e.wf(dr, play_r)
+        return on, mask, port, (dl, dr) != (p0l, p0r)
+
+    def input_block(self):
+        e = self.e
+        e.call(SYM["rt_in"], self.INNODE, CTX)
+        self.block()
+
+    def test_usb_in(self):
+        e = self.e
+        self.in_node()
+        e.event(MIX_NODE, MIX_NODE, ID_USB_IN, 2)             # USB In: track 2
+        self.block()
+        self.assertEqual(self.usb_rcv(ramp(N), ramp(N)), (0, 0, 0, False), "not until the input node has it")
+        self.input_block()
+        rec = self.INNODE + 0x40
+        self.assertEqual((e.r32(rec), e.uc.mem_read(rec + 4, 1)[0]), (6, 3), "track 2 reads the USB return")
+        self.assertEqual(e.uc.mem_read(MIXER + 0x20 + 0x130 + 6, 1)[0], 3, "its strip takes a stereo source")
+        pl, pr = ramp(N), [0.1 * x for x in ramp(N)]
+        self.assertEqual(self.usb_rcv(pl, pr), (1, 3, 0, True), "on, both channels, into our buffers")
+        e.call(SYM["rt_in"], self.INNODE, CTX)
+        l, r = e.rf(e.r32(bus_addr(1) + 8)), e.rf(e.r32(bus_addr(1) + 12))
+        for k in range(N):                                    # input gain 0 dB: as played
+            self.assertAlmostEqual(l[k], pl[k], places=6)
+            self.assertAlmostEqual(r[k], pr[k], places=6)
+        self.assertEqual(e.uc.mem_read(bus_addr(1) + 0x10, 1)[0], 0, "not silent")
+        self.block()
+        e.call(SYM["rt_in"], self.INNODE, CTX)                # no USB playback this block: silence
+        self.assertEqual(e.uc.mem_read(bus_addr(1) + 0x10, 1)[0], 1)
+        # OFF: track 2's own source back, and USB Rcv as stock
+        e.event(MIX_NODE, MIX_NODE, ID_USB_IN, 0)
+        self.block()
+        self.input_block()
+        self.assertEqual((e.r32(rec), e.uc.mem_read(rec + 4, 1)[0]), (0, 1))
+        self.assertEqual(e.uc.mem_read(MIXER + 0x20 + 0x130 + 6, 1)[0], 1)
+        self.assertEqual(self.usb_rcv(pl, pr), (0, 0, 0, False))
+
+    def test_usb_in_beyond_the_tracks_does_nothing(self):
+        e = self.e
+        self.in_node()
+        e.event(MIX_NODE, MIX_NODE, ID_USB_IN, 9)
+        self.block()
+        self.input_block()
+        self.assertEqual(self.usb_rcv(ramp(N), ramp(N)), (0, 0, 0, False))
+
+    def test_usb_in_from_the_router_when_the_queue_is_full(self):
+        """A project load sends more than a queue's 64 events: USB In must not depend on the queue."""
+        e = self.e
+        self.in_node()
+        for k in range(64):                                    # the mixer's queue full of other events
+            e.event(MIX_NODE, MIX_NODE, 0x15D, k)
+        # USB In 2 comes 65th: the firmware's queue (0x0804e1e8) drops it, so only the router sees it
+        ev = e.buffer()
+        e.uc.mem_write(ev, struct.pack("<B7xIHHiI", 0x39, MIX_NODE, ID_USB_IN, 0, 2, 0))
+        e.call(SYM["rt_route"], ev)                            # the router saw it
+        self.block()
+        self.input_block()
+        self.assertEqual(self.usb_rcv(ramp(N), ramp(N))[:3], (1, 3, 0))
+
+    def test_route_hook_goes_on_to_the_router(self):
+        p = [p for p in RT["patches"] if p["address"] == "0x0804c37c"][0]
+        self.assertEqual(p["old"], "05f086fb")
+        self.assertIn(struct.pack("<I", 0x08051A8D), self.image[SYM["rt_route_hook"] - BASE:SYM["rt_route_hook"] - BASE + 0x40])
+
     def test_output_node_vtable(self):
         self.assertEqual(struct.unpack_from("<I", self.image, 0x0806AA00 - BASE)[0], SYM["rt_out"] | 1)
 
@@ -547,6 +654,9 @@ class Screens(unittest.TestCase):
         self.assertEqual((i, kind, count, self.cstr(lab), self.cstr(k)), (0x203, 5, 4, "USB Send:", "usbsendsrc"),
                          "stock's USB Send, with a fourth choice (the same key: projects load as before)")
         self.assertEqual([self.cstr(e.r32(names + 4 * n)) for n in range(4)], ["MAIN", "CUE", "OUT2", "BUS"])
+        i, kind, lab, names, count, lo, hi, k = rec(ID_USB_IN)
+        self.assertEqual((i, kind, count, self.cstr(lab), self.cstr(k)), (ID_USB_IN, 5, 13, "USB In:", "usbintrack"))
+        self.assertEqual([self.cstr(e.r32(names + 4 * n)) for n in (0, 1, 12)], ["OFF", "1", "12"])
         # the key a project is saved under, as the firmware looks it up (0x08136134)
         e.call(0x08136134, ID_CUEB)
         self.assertEqual(self.cstr(e.reg("r0")), "aux1bsend")
@@ -571,18 +681,32 @@ class Screens(unittest.TestCase):
 
     def test_main_defaults(self):
         got = self.defaults(2, 0x24050000)
-        self.assertEqual(len(got), 66)
-        self.assertEqual(got[-3:], [(0x162, 0), (ID_CUE_MODE, 0), (ID_USB_TYPE, 1)])
+        self.assertEqual(len(got), 67)
+        self.assertEqual(got[-4:], [(0x162, 0), (ID_CUE_MODE, 0), (ID_USB_TYPE, 1), (ID_USB_IN, 0)])
         self.assertLessEqual(len(got), 0x44, "within the set's room")
 
     # the MIXER page ---------------------------------------------------------------------------
 
-    def cue_mode(self, mono, out2=1):
+    def cue_mode(self, mono, out2=1):  # out2: 1 OUT 2 Mode Mono (the setting's 0), 0 Stereo (its 1)
         """MAIN's settings, as the real getter (0x08121b50) reads them: CUE Mode and OUT 2 Mode."""
         e = self.e
         entries = 0x30030000
-        e.uc.mem_write(entries, struct.pack("<HxxiHxxi", ID_CUE_MODE, mono, 0x18C, out2))
+        e.uc.mem_write(entries, struct.pack("<HxxiHxxi", ID_CUE_MODE, mono, 0x18C, 0 if out2 else 1))
         e.uc.mem_write(SETTINGS + 0xE78, struct.pack("<IIBxHH", 0, entries, 2, 2, 0x44))
+
+    def usb_in(self, track):
+        """MAIN's USB In, as the real getter reads it."""
+        e = self.e
+        entries = 0x30030000
+        e.uc.mem_write(entries, struct.pack("<Hxxi", ID_USB_IN, track))
+        e.uc.mem_write(SETTINGS + 0xE78, struct.pack("<IIBxHH", 0, entries, 1, 1, 0x44))
+
+    def test_usb_in_track_meter_is_stereo(self):
+        e = self.e
+        for setting, track, mono, want in ((8, 7, 1, 0), (8, 6, 1, 1), (0, 7, 1, 1), (8, 7, 0, 0), (3, 2, 1, 0)):
+            self.usb_in(setting)
+            e.call(SYM4["rt_meter_mono"], mono, track)
+            self.assertEqual(e.reg("r0"), want, (setting, track, mono))
 
     def page(self, mode, index):
         self.e.w32(PAGE + 0xD26C, mode)
@@ -681,16 +805,16 @@ class Screens(unittest.TestCase):
         b = self.OUT3_BUTTONS
         self.page(1, 2)
         self.e.call(SYM4["rt_select_button"], PAGE, 5)
-        self.assertEqual(self.usb_calls(), [("select", PAGE, 7), ("label", b[1], "USB"), ("show", b[1], 1),
-                                      ("label", b[2], "USB"), ("show", b[2], 1),
+        self.assertEqual(self.usb_calls(), [("select", PAGE, 7), ("label", b[1], "USB"), ("show", b[1], 0),
+                                      ("label", b[2], "USB"), ("show", b[2], 0),
                                       ("lit", b[0], 1), ("lit", b[1], 1), ("lit", b[2], 1)])
         self.page(1, 5)                                          # the page's setup, OUT3 kept from Mono
         self.e.call(SYM4["rt_select"], PAGE, 5)
         self.assertEqual(self.calls[0], ("select", PAGE, 7))
         self.page(0, 1)                                          # the volume row: buttons shown, not lit
         self.e.call(SYM4["rt_select"], PAGE, 1)
-        self.assertEqual(self.usb_calls(), [("select", PAGE, 1), ("label", b[1], "USB"), ("show", b[1], 1),
-                                      ("label", b[2], "USB"), ("show", b[2], 1)])
+        self.assertEqual(self.usb_calls(), [("select", PAGE, 1), ("label", b[1], "USB"), ("show", b[1], 0),
+                                      ("label", b[2], "USB"), ("show", b[2], 0)])
 
     def test_usb_faders_arrow(self):
         self.cue_mode(0, out2=0)
@@ -864,12 +988,12 @@ class RealFirmware(unittest.TestCase):
                          pb.build(self.data, M, ADDONS, "patched", "metrics"))
 
     def test_bcd_device_and_version(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0177)
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0186)
         self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF06 - BASE], b"1.6SU\0")
 
     def test_hooks_replace_what_the_official_file_holds(self):
         hooks = [p for p in RT["patches"] if "asm_old" in p or p["group"] == "Split cue screens"]
-        self.assertEqual(len(hooks), 22)
+        self.assertEqual(len(hooks), 31)
         for p in hooks:
             a = int(p["address"], 16) - BASE
             old = bytes.fromhex(p["old"])
@@ -878,16 +1002,17 @@ class RealFirmware(unittest.TestCase):
     def test_main_rows(self):
         rows = struct.unpack_from("<68H", self.out, 0x0814AE70 - BASE)
         n = rows.index(0)
-        self.assertEqual(n, 27)
+        self.assertEqual(n, 28)
+        self.assertEqual(rows[rows.index(0x204) + 1], ID_USB_IN, "USB In right under USB Rcv")
         self.assertEqual(rows[rows.index(0x18C) + 1], ID_CUE_MODE, "CUE Mode right under OUT 2 Mode")
         self.assertEqual(rows[rows.index(0x203) + 1], ID_USB_TYPE, "USB Bus right under USB Send")
         self.assertEqual(sorted(rows[:n]), sorted(struct.unpack_from("<25H", self.data, 0x0814AE70 - BASE)
-                                                 + (ID_CUE_MODE, ID_USB_TYPE)))
+                                                 + (ID_CUE_MODE, ID_USB_TYPE, ID_USB_IN)))
 
     def test_the_state_ram_is_unused_by_both_cores(self):
         for o in range(0, len(self.data) - 3, 2):
             v = int.from_bytes(self.data[o:o + 4], "little")
-            self.assertFalse(0x2404C400 <= v < 0x2404CC00, "%#x refers to %#x" % (o + BASE, v))
+            self.assertFalse(0x2404C400 <= v < 0x2404D000, "%#x refers to %#x" % (o + BASE, v))
 
 
 if __name__ == "__main__":

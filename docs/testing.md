@@ -7,11 +7,11 @@ with the patched firmware on the same host, the same cable and the same settings
 ## Before you start
 
 - Keep the official `BLUEBOX.BIN` and back up your projects.
-- `--check` on both files: the official one is named as official, the patched one as 1.5.3u.
+- `--check` on both files: the official one is named as official, the patched one as 1.5.4u.
 
 ## 1. It boots and looks right
 
-- The start-up screen and the TOOLS screen read **1.5.3u**.
+- The start-up screen and the TOOLS screen read **1.5.4u**.
 - Option lists that count `OFF 1 2 3 4 5 6` still show the `2`, and so does the keypad.
 - A project loads, plays, records to the SD card, and MIDI in/out works as before.
 
@@ -25,7 +25,7 @@ With BrickIO Probe: loop out 1 to in 1 and compare the round trip less ALSA's bu
 "remainder") with the official firmware's.
 
 Expected: 1.0 takes about 2 ms off (the playback ring). 1.1 should take up to **~8 ms** off in all
-(the capture ring no longer sits full). `lsusb -v` should show `bcdDevice 1.60` and
+(the capture ring no longer sits full). `lsusb -v` should show `bcdDevice 1.62` and
 `wMaxPacketSize 0x0126` on both audio endpoints.
 
 ## 3. Stability
@@ -138,6 +138,8 @@ host's side.
 | 1.59 | 1.5.3u, patch 1.1.3 + metrics add-on 1.0.1 |
 | 1.60 | 1.5.3u, patch 1.1.4 (the feedback integrator limited to ±19.5 Hz) |
 | 1.61 | 1.5.3u, patch 1.1.4 + metrics add-on 1.0.1 |
+| 1.62 | 1.5.4u, patch 1.1.5 (the playback ring starts at its 144-frame target) |
+| 1.63 | 1.5.4u, patch 1.1.5 + metrics add-on 1.0.2 |
 
 Builds you make yourself with other changes keep the number they started from, so still label each
 run with the SHA-256 of the file you flashed.

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* bbstat: read the bluebox's USB metrics (firmware 1.5.3u with the metrics add-on) on Linux.
+/* bbstat: read the bluebox's USB metrics (firmware 1.5.3u or later with the metrics add-on) on Linux.
  *
  * The bluebox answers one USB vendor request (device, IN, bRequest 0xB1) with a 172-byte snapshot of
  * its counters. It asks nothing of the audio driver: device-level vendor requests go through usbfs
@@ -151,7 +151,7 @@ static int get(int fd, int reset, snap *s)
     s->t = now();
     if (n < 0) {
         fprintf(stderr, "bbstat: request failed: %s%s\n", strerror(errno),
-                errno == EPIPE ? " (stalled: this firmware has no metrics; flash 1.5.3u with the metrics add-on)" : "");
+                errno == EPIPE ? " (stalled: this firmware has no metrics; flash 1.5.3u or later with the metrics add-on)" : "");
         return -1;
     }
     return parse(buf, n, s);

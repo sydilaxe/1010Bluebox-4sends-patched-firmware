@@ -372,11 +372,28 @@ class RealFirmware(unittest.TestCase):
         self.assertEqual(r32(uc, INTEG), 0)
         self.assertEqual(r32(uc, FB), 0xC0000, "and the feedback starts at 48 kHz, as before")
 
+    def test_a_stream_start_prefills_the_playback_ring_to_its_target(self):
+        if unicorn is None:
+            self.skipTest("unicorn not installed")
+        out = pb.convert(self.data, M, restore=False)
+        uc = emulator(out)
+        ring = 0x24009800
+        w32(uc, 0x240001D8, ring)
+        for off, v in ((0x00, 0x24009A00), (0x04, 0x900), (0x08, 6), (0x10, 0x123), (0x14, 0x456), (0x1C, 1)):
+            w32(uc, ring + off, v)
+        uc.reg_write(uc_arm.UC_ARM_REG_R1, 1)                    # the new alternate setting
+        run_to(uc, 0x080651FA, 0x0806521E)                       # up to the memset of the buffer
+        self.assertEqual(r32(uc, ring + 0x14), 0, "read index")
+        self.assertEqual(r32(uc, ring + 0x10), 144 * 6, "write index: 144 frames, the loop's target")
+        self.assertEqual(r32(uc, ring + 0x18), 1)
+        self.assertEqual(r32(uc, ring + 0x1C), 0, "running cleared")
+        self.assertEqual(uc.reg_read(uc_arm.UC_ARM_REG_R2), 0x900, "the memset still clears the whole ring")
+
     def test_descriptors_as_the_host_will_read_them(self):
         out = pb.convert(self.data, M, restore=False)
         dev = out[0x08076230 - BASE:0x08076230 - BASE + 18]
         self.assertEqual(dev[:2], b"\x12\x01")
-        self.assertEqual(struct.unpack_from("<H", dev, 12)[0], 0x0160, "bcdDevice 1.60")
+        self.assertEqual(struct.unpack_from("<H", dev, 12)[0], 0x0162, "bcdDevice 1.62")
         cfg = 0x08089F90 - BASE
         total = struct.unpack_from("<H", out, cfg + 2)[0]
         mps, j = {}, cfg
