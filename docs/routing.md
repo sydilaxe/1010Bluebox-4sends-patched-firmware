@@ -1,8 +1,9 @@
 # Routing add-on: how it hooks the audio engine
 
 The routing add-on (`addons/routing.json`, built from `src/rt_m7.c` and `src/rt_m4.c` by
-`tools/routing_build.py`) goes on top of latency patch 1.1.4. Version 0.2.5 has **split cue**: the audio
-path (0.1.0) and the screens to set it. It reports `bcdDevice` 1.75 and shows **1.5.4r**.
+`tools/routing_build.py`) goes on top of latency patch 1.1.4. Version 0.3.1 has **split cue** (the audio
+path, 0.1.0, and the screens to set it, 0.2.x) and the **USB send bus** (0.3.0). It reports `bcdDevice` 1.77 and
+shows **1.6SU**.
 
 Addresses are flash addresses in the official desktop 1.5.2 `BLUEBOX.BIN` (the file's first byte is at
 `0x08040000`). Everything below was read from that file.
@@ -48,8 +49,8 @@ from the strip's own CUE records every block.
 | `0x08051f74` (final stage, phones right) | `bl 0x08055c5c` (copy) | `bl rt_phones_hook`: the copy, then in Mono rewrites both phones channels. The CUE B bus is used once: a block the mixer didn't refill gives silence, not a repeat |
 | `0x0804f9a6` (channel strip, level for the screens) | `vldr s1, [r4, #0x30]` | `bl rt_level_hook`: when the MIXER page shows CUE B (mixer `+0xe6c` = `0x1d9`), the track's CUE B value; the page's faders are drawn from this level, so without it CUE B's faders didn't move |
 | `0x0806aa00` (output node vtable, process) | `0x0804e21d` | `rt_out`: notes the node's address (phones level, Phones Src), then the official process |
-| `0x0807623c` | `bcdDevice` 1.60 | 1.75 (0.2.0-0.2.4 were 1.70-1.74) |
-| `0x080dff00` | "1.5.3u" | "1.5.4r" |
+| `0x0807623c` | `bcdDevice` 1.60 | 1.77 (0.2.0-0.3.0 were 1.70-1.76) |
+| `0x080dff00` | "1.5.3u" | "1.6SU" (0.2.3-0.3.0: "1.5.4r") |
 
 The code is at `0x080d0000` (under 1 KB, room to `0x080d4000`), clear of the patch's routines
 (`0x080dfa00`–`0x080dffff`). Its state is at `0x2404c400`–`0x2404cc00`, above the metrics add-on's
@@ -85,7 +86,34 @@ How the interface core keeps settings, as far as split cue needs it:
 | `0x0812dfa0` (MIXER fader arrow) | `bhs.w 0x0812ddfc` (ids `0x174` and up) | `bhs.w rt_fader_hook`: with CUE2 selected, arrow 6, then the same return |
 | `0x0812df00` (MIXER strip refresh, after arrows 0-4) | `mov.w sb, #0` | `bl rt_arrow_hook`: arrow 6 set from the track's CUE2, shown in Mono; then `sb = 0` |
 
-The M4 code is at `0x080d4000` (about 0.5 KB, room to `0x080d6000`) and keeps no state.
+The M4 code is at `0x080d4000` (about 1.6 KB, room to `0x080d6000`) and keeps no state.
+
+## USB send bus (0.3.0)
+
+USB stays 2 channels. USB Send (`0x203`, MAIN) gets a fourth choice, **BUS** (value 3; the M7's setter
+`0x0804c9c8` stores it as is, from target `0x0c`). Every track gets a **USB** send (`0x1db`, 0-1000 like CUE,
+key `usbsend`) into a stereo USB bus; **USB Bus** (`0x1dc`, MAIN, under USB Send, key `usbmixtype`) picks
+Pre Fader (the track's input bus) or Post Fader (its post-fader bus, the default) for all tracks, as CUE Send
+(`0x174`) does for CUE. A mono source reaches both sides at the same level (the send routine copies a mono
+bus to both); pan is not applied to a mono track's send.
+
+| Where | Stock | Now |
+|---|---|---|
+| `0x0804c452` (audio object, USB Send) | `ldr.w r3, [r6, #0x500]` | `bl rt_usb_hook`: notes whether USB Send is BUS (so the mixer fills the bus from the next block); BUS: copies the bus to the USB capture (`table +0x54/+0x58`) and goes on at `0x0804c47a`, past the stock copy; else `r3` as before |
+| `0x0804f9a6` (strip level report) | as above | also reports the track's USB value for `0x1db` |
+| sends table `0x0814b7f6` | index 7 = 0 | `0x1db` |
+| MAIN rows `0x0814ae76` | | USB Bus under USB Send, CUE Mode under OUT 2 Mode |
+| `0x08132dbc` (TRACK refresh) | OUT3 knob on (`+0x30`) only in OUT 2 Mode Mono | always on: in Stereo it is USB |
+| `0x08132bae`, `0x08132bd0`, `0x08132be2` (TRACK refresh, `movw r3/r1/r2, #0x15f`) | OUT3 | `rt_track_out3_*`: USB in Stereo; in Mono USB while the knob shows it |
+
+Screens: MIXER sends page, the OUT3 buttons read **USB** and are shown in OUT 2 Mode Stereo (the setup hides
+them there; their vtable `+0x2c` shows them); in Mono, OUT3 pressed while OUT3 is shown selects USB (index
+7). Arrows: in Stereo the USB faders use OUT3's arrow 4, set from USB in the strip refresh; in Mono no arrow
+(the faders still show the level). TRACK page: the OUT3 knob is USB in Stereo; in Mono a second tap flips it
+OUT3/USB, as CUE/CUE2.
+
+State: the USB bus, its 12 send records and its buffers follow the split cue state (`0x2404c400`, 0x7a8 of
+0x800 bytes).
 
 ## Tests
 
@@ -94,14 +122,15 @@ CUE B sends follow events and the stock pre/post switch, CUE Mode arrives from M
 sources reach both sides, Stereo mixes nothing, the phones split, Stereo and Phones Src MAIN untouched,
 and the mixer hook leaves the registers the mixer needs. Screens: the definitions (and the key a project
 saves under) as the firmware reads them, both defaults made by the firmware's own defaults routine,
-MAIN's rows, and the MIXER page's CUE / CUE B selection, labels, lights and fader arrow, with the page's
+MAIN's rows, the MIXER page's CUE / CUE B and OUT3 / USB selection, labels, lights and fader arrows, the
+TRACK page's CUE and OUT3 knobs, and the USB bus (post and pre fader, the copy to USB, stock choices untouched), with the page's
 drawing routines replaced by recorders. The firmware's DSP routines use the M7's double-precision FPU, which unicorn's M-profile models
 can't run, so the tests run them on an A-profile core in Thumb state.
 
 ## Not done yet
 
 - CUE2 on the TRACK page in Toggle CUE style (the page shows a toggle there instead of the CUE knob).
-- The USB send bus and the USB return as an input source.
+- The USB return as an input source.
 - Testing on a bluebox. Things the emulator can't show: how the CUE Mode row and the "CUE2" label
   look, and whether the other output pages that share MAIN's row list (`0x0d`–`0x12`) also show a CUE Mode
   row (it would do nothing there: only MAIN's is read).

@@ -1,4 +1,4 @@
-/* Routing add-on, audio core (M7): split cue.
+/* Routing add-on, audio core (M7): split cue and the USB send bus.
  *
  * CUE Mode Mono (parameter 0x1da, on MAIN: target 0x0c, or global 0x18) makes the PHONES jack two
  * mono sends, the way OUT 2 Mode Mono splits OUT2 and OUT3: left = the CUE bus summed to mono, right =
@@ -6,7 +6,12 @@
  * level. The screens (src/rt_m4.c) send both the way they send every other setting.
  * CUE Mode Stereo (the default) and Phones Src = MAIN leave the phones exactly as stock.
  *
- * Three hooks (docs/routing.md has the addresses and what each replaces):
+ * The USB send: USB Send (0x203) gets a fourth choice, 3, a stereo USB bus that every track feeds
+ * with its own USB send (0x1db, targets 0-11, the same units as CUE), from its input (Pre Fader) or
+ * its post-fader bus (Post Fader), as USB Bus (0x1dc, on MAIN) says for all tracks. rt_usb_hook copies
+ * it to the computer in place of the stock pair. USB stays 2 channels.
+ *
+ * Hooks (docs/routing.md has the addresses and what each replaces):
  * - rt_mix_hook: in the mixer's process, after the channel-strip loop. Reads this block's events,
  *   then adds every strip into the CUE B bus with its own pre- and post-fader send records, which
  *   follow the strip's stock CUE sends' pre/post switch.
@@ -23,6 +28,9 @@
 #define RT_STATE 0x2404C400u
 #define RT_MAGIC 0x31545234u          /* "4RT1" */
 #define ID_CUEB 0x1d9u                /* per track, targets 0-11, the same units as CUE (0x15d) */
+#define ID_USB 0x1dbu                 /* per track, targets 0-11: the USB bus send, the same units */
+#define ID_USB_TYPE 0x1dcu            /* MAIN (target 0x0c) or global: 0 Pre Fader, 1 Post Fader */
+#define USB_SEND_BUS 3u               /* USB Send (0x203): 0 MAIN, 1 CUE, 2 OUT2; 3 the USB bus */
 #define ID_CUE_MODE 0x1dau            /* MAIN (target 0x0c) or global (0x18): 0 Stereo, 1 Mono */
 #define T_MAIN 0x0cu
 #define T_GLOBAL 0x18u
@@ -48,6 +56,12 @@ struct rt_state {
     uint32_t pad;
     struct send pre[TRACKS], post[TRACKS];
     float bl[MAXF], br[MAXF];
+    uint32_t usb_on;              /* USB Send is the USB bus */
+    uint32_t usb_fresh;           /* the USB bus holds a block USB hasn't used */
+    struct bus usbb;
+    uint32_t usb_pre;             /* the USB sends take the input bus, not the post-fader one */
+    struct send usb[TRACKS];      /* always on */
+    float ul[MAXF], ur[MAXF];
 };
 _Static_assert(sizeof(struct send) == 0x18, "send record");
 _Static_assert(sizeof(struct bus) == 0x14, "bus");
@@ -87,7 +101,13 @@ static struct rt_state *state(void)
         for (unsigned i = 0; i < TRACKS; i++) {
             s->pre[i].idle = s->post[i].idle = 1;
             s->pre[i].value = s->post[i].value = off;
+            s->usb[i].on = 1;
+            s->usb[i].value = off;
         }
+        s->usbb.cap = MAXF;
+        s->usbb.l = s->ul;
+        s->usbb.r = s->ur;
+        s->usbb.silent = 1;
         s->cueb.cap = MAXF;
         s->cueb.l = s->bl;
         s->cueb.r = s->br;
@@ -116,6 +136,11 @@ void rt_event(struct rt_state *s, const struct event *e)
         float v = send_curve((float)e->value * 0.001f);
         send_set(&s->pre[e->target], v);
         send_set(&s->post[e->target], v);
+    } else if (e->id == ID_USB && e->target < TRACKS) {
+        send_set(&s->usb[e->target], send_curve((float)e->value * 0.001f));
+        s->usb[e->target].idle = 0;
+    } else if (e->id == ID_USB_TYPE && (e->target == T_MAIN || e->target == T_GLOBAL)) {
+        s->usb_pre = e->value == 0;
     } else if (e->id == ID_CUE_MODE && (e->target == T_MAIN || e->target == T_GLOBAL)) {
         s->cue_mode = e->value != 0;
     }
@@ -138,7 +163,10 @@ void rt_mix(uint8_t *mixer, void *ctx)
     bus_reset(&s->cueb);
     bus_size(&s->cueb, n);
     s->fresh = 1;
-    if (!s->cue_mode)
+    bus_reset(&s->usbb);
+    bus_size(&s->usbb, n);
+    s->usb_fresh = 1;
+    if (!s->cue_mode && !s->usb_on)
         return;
     int count = *(int *)(mixer + MIX_STRIPS);
     if (count > TRACKS)
@@ -147,11 +175,57 @@ void rt_mix(uint8_t *mixer, void *ctx)
         uint8_t *strip = mixer + MIX_STRIP0 + (unsigned)i * STRIP_SIZE;
         if (!strip[6] && !strip[0xa])      /* no input selected: the mixer skips the strip too */
             continue;
-        follow(&s->pre[i], (const struct send *)(strip + STRIP_CUE_PRE));
-        follow(&s->post[i], (const struct send *)(strip + STRIP_CUE_POST));
-        send_add(&s->pre[i], bus_at(ctx, (unsigned)i), &s->cueb);
-        send_add(&s->post[i], (struct bus *)(strip + STRIP_POST), &s->cueb);
+        if (s->cue_mode) {
+            follow(&s->pre[i], (const struct send *)(strip + STRIP_CUE_PRE));
+            follow(&s->post[i], (const struct send *)(strip + STRIP_CUE_POST));
+            send_add(&s->pre[i], bus_at(ctx, (unsigned)i), &s->cueb);
+            send_add(&s->post[i], (struct bus *)(strip + STRIP_POST), &s->cueb);
+        }
+        if (s->usb_on)
+            send_add(&s->usb[i], s->usb_pre ? bus_at(ctx, (unsigned)i) : (struct bus *)(strip + STRIP_POST),
+                     &s->usbb);
     }
+}
+
+/* Where the audio object picks what USB Send copies to the computer (obj = the audio object +
+ * 0x1000, n frames, out = its buffer table: +0x54 / +0x58 the USB capture's left / right). Returns
+ * USB Send for the stock code to go on with, or -1 when it was the USB bus and this did the copy. */
+int rt_usb(const uint8_t *obj, unsigned n, float *const *out)
+{
+    struct rt_state *s = state();
+    uint32_t src = *(const uint32_t *)(obj + 0x500);
+    s->usb_on = src == USB_SEND_BUS;
+    if (!s->usb_on)
+        return (int)src;
+    float *l = out[0x54 / 4], *r = out[0x58 / 4];
+    int have = s->usb_fresh && !s->usbb.silent && n <= MAXF && n <= bus_frames(&s->usbb);
+    for (unsigned k = 0; k < n; k++) {
+        l[k] = have ? s->ul[k] : 0.f;
+        r[k] = have ? s->ur[k] : 0.f;
+    }
+    s->usb_fresh = 0;
+    return -1;
+}
+
+/* At 0x0804c452, in place of "ldr.w r3, [r6, #0x500]" (USB Send): r6 is the audio object + 0x1000,
+ * r7 the frames, r4 the buffer table. r3 = USB Send as before, or, for the USB bus, on at 0x0804c47a
+ * past the stock copy. */
+__attribute__((naked)) void rt_usb_hook(void)
+{
+    __asm volatile(
+        "push {r0, r1, r2, r3, r12, lr}\n"
+        "mov r0, r6\n"
+        "mov r1, r7\n"
+        "mov r2, r4\n"
+        "bl rt_usb\n"
+        "str r0, [sp, #12]\n"
+        "pop {r0, r1, r2, r3, r12, lr}\n"
+        "cmn r3, #1\n"
+        "bne 1f\n"
+        "ldr lr, =0x0804c47b\n"
+        "1:\n"
+        "bx lr\n"
+        ".ltorg\n");
 }
 
 unsigned rt_out(uint8_t *node, void *ctx)
@@ -203,7 +277,7 @@ __attribute__((naked)) void rt_phones_hook(void)
 
 /* At 0x0804f9a6, in place of "vldr s1, [r4, #0x30]": the strip routine picks the level it reports to
  * the screens for the send the MIXER page shows (mixer +0xe6c, set by the page). For ids it doesn't
- * know it reports +0x30; for CUE B, report the track's CUE B value instead, so the page's faders follow
+ * know it reports +0x30; for CUE B (and the USB send), report the track's value instead, so the page's faders follow
  * it. r4 is the strip, r8 the mixer, the strip's index is the u16 at the routine's sp + 0x14.
  * Only r0, r1 and s1 change. */
 __attribute__((naked)) void rt_level_hook(void)
@@ -214,17 +288,24 @@ __attribute__((naked)) void rt_level_hook(void)
         "ldrh.w r0, [r8, #0xe6c]\n"
         "movw r1, %[cueb]\n"
         "cmp r0, r1\n"
+        "ldr r1, =%[pre_value]\n"
+        "beq 2f\n"
+        "movw r1, %[usb]\n"
+        "cmp r0, r1\n"
         "bne 1f\n"
+        "ldr r1, =%[usb_value]\n"
+        "2:\n"
+        "push {r1}\n"
         "ldr r1, =%[state]\n"
         "ldr r0, [r1]\n"
         "ldr r1, =%[magic]\n"
         "cmp r0, r1\n"
+        "pop {r1}\n"
         "bne 1f\n"
         "ldrh r0, [sp, #0x1c]\n"
         "cmp r0, %[tracks]\n"
         "bhs 1f\n"
         "add r0, r0, r0, lsl #1\n"
-        "ldr r1, =%[pre_value]\n"
         "add r1, r1, r0, lsl #3\n"
         "vldr s1, [r1]\n"
         "1:\n"
@@ -232,6 +313,8 @@ __attribute__((naked)) void rt_level_hook(void)
         "bx lr\n"
         ".ltorg\n"
         :
-        : [cueb] "i"(ID_CUEB), [state] "i"(RT_STATE), [magic] "i"(RT_MAGIC), [tracks] "i"(TRACKS),
-          [pre_value] "i"(RT_STATE + __builtin_offsetof(struct rt_state, pre) + 8));
+        : [cueb] "i"(ID_CUEB), [usb] "i"(ID_USB), [state] "i"(RT_STATE), [magic] "i"(RT_MAGIC),
+          [tracks] "i"(TRACKS),
+          [pre_value] "i"(RT_STATE + __builtin_offsetof(struct rt_state, pre) + 8),
+          [usb_value] "i"(RT_STATE + __builtin_offsetof(struct rt_state, usb) + 8));
 }

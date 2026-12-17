@@ -1,4 +1,4 @@
-/* Routing add-on, screens (M4): split cue.
+/* Routing add-on, screens (M4): split cue and the USB send.
  *
  * Two new settings, defined, defaulted, saved and sent the way the firmware handles its own:
  * - CUE Mode (0x1da), a list (Stereo, Mono) on MAIN -> B under OUT 2 Mode. It lives in MAIN's
@@ -17,6 +17,12 @@
  * (the tap still does what it did: the encoders move to that knob's row). The knob's own setting id is the state: the page's refresh
  * keeps whichever of the two the knob shows, and shows CUE again in Stereo.
  *
+ * The USB send, the same way: USB (0x1db), a per-track send level (0-1000, "usbsend"); USB Bus (0x1dc,
+ * MAIN, Pre Fader / Post Fader, "usbmixtype", under USB Send); USB Send (0x203) gets a fourth choice,
+ * BUS. On the MIXER sends page the OUT3 button is USB while OUT 2 Mode is Stereo (OUT3 isn't used
+ * then), and in Mono pressing OUT3 while OUT3 is shown switches to USB (sends index 7). On the TRACK
+ * page the OUT3 knob shows USB in Stereo, and in Mono a second tap flips it between OUT3 and USB.
+ *
  * Firmware routines are called at their addresses; docs/routing.md lists them. No state of its own:
  * everything is read from the firmware's settings, the page objects and the knob.
  */
@@ -24,6 +30,11 @@
 
 #define ID_CUEB 0x1d9u
 #define ID_CUE_MODE 0x1dau
+#define ID_USB 0x1dbu
+#define ID_USB_TYPE 0x1dcu
+#define ID_USB_SEND 0x203u
+#define ID_OUT2_MODE 0x18cu
+#define ID_OUT3 0x15fu
 #define CH_MAIN 0x0cu
 #define SETTINGS ((void *)0x300173d0u)
 #define TYPE_SEND 8u                  /* CUE's own type: a 0-1000 send level */
@@ -39,12 +50,14 @@
 #define knob_event  FW(int (*)(uint8_t *, const uint16_t *), 0x08127e98u)
 #define knob_show   FW(void (*)(uint8_t *, unsigned, int, int), 0x08127b84u)
 #define arrow_range FW(void (*)(uint8_t *, unsigned, float, float), 0x081413cau)
+#define strip_arrow FW(void (*)(uint8_t *, unsigned), 0x0812d708u)
 #define arrow_set   FW(void (*)(uint8_t *, unsigned, float, int), 0x08141398u)
 
 #define ID_CUE 0x15du
 #define UI_ROOT (*(uint8_t *volatile *)0x3000d9fcu)   /* the interface's pages, one allocation */
 #define TRACK_PAGE 0x2ae18u           /* the TRACK page in it */
 #define TRACK_CUE_KNOB 0xd6a8u        /* the TRACK page's CUE knob */
+#define TRACK_OUT3_KNOB 0xde48u       /* the TRACK page's OUT3 knob */
 /* knob widget */
 #define KNOB_CHANNEL 0x32u            /* u16: the track it edits */
 #define KNOB_ID 0x94u                 /* u16: the setting it shows */
@@ -63,8 +76,12 @@
 #define ROW_SIZE 0x3c0u
 #define SEND_CUE 3u
 #define SEND_CUEB 6u
+#define SEND_OUT3 5u
+#define SEND_USB 7u
 
 static const char *const cue_modes[] = {"Stereo", "Mono"};
+static const char *const usb_types[] = {"Pre Fader", "Post Fader"};
+static const char *const usb_sends[] = {"MAIN", "CUE", "OUT2", "BUS"};
 
 /* At 0x08135fec, in place of the defs builder's last definition (0x117): makes it, then ours. */
 void rt_defs(void *table, unsigned id, unsigned type, const char *label, int min, int max, const char *key)
@@ -72,6 +89,9 @@ void rt_defs(void *table, unsigned id, unsigned type, const char *label, int min
     def_value(table, id, type, label, min, max, key);
     def_value(table, ID_CUEB, TYPE_SEND, "CUE2:", 0, 1000, "aux1bsend");
     def_list(table, ID_CUE_MODE, "CUE Mode:", cue_modes, 2, "cuemode");
+    def_value(table, ID_USB, TYPE_SEND, "USB:", 0, 1000, "usbsend");
+    def_list(table, ID_USB_TYPE, "USB Bus:", usb_types, 2, "usbmixtype");
+    def_list(table, ID_USB_SEND, "USB Send:", usb_sends, 4, "usbsendsrc");  /* stock's, plus BUS */
 }
 
 /* At 0x08120534, the last of a track's defaults (0x173): then CUE B, off. */
@@ -79,6 +99,7 @@ void rt_track_defaults(void *set, unsigned id, int value)
 {
     set_add(set, id, value);
     set_add(set, ID_CUEB, 0);
+    set_add(set, ID_USB, 0);
 }
 
 /* At 0x08120848, the last of MAIN's defaults (0x162): then CUE Mode, Stereo. */
@@ -86,6 +107,7 @@ void rt_main_defaults(void *set, unsigned id, int value)
 {
     set_add(set, id, value);
     set_add(set, ID_CUE_MODE, 0);
+    set_add(set, ID_USB_TYPE, 1);                 /* Post Fader */
 }
 
 static int cue_mono(void)
@@ -94,6 +116,37 @@ static int cue_mono(void)
     int v = 0;
     get_setting(SETTINGS, &ch, &id, &v);
     return v != 0;
+}
+
+static int out2_mono(void)
+{
+    const uint16_t ch = CH_MAIN, id = ID_OUT2_MODE;
+    int v = 0;
+    get_setting(SETTINGS, &ch, &id, &v);
+    return v != 0;
+}
+
+/* A button's "shown" (its vtable +0x2c), as the page's setup hides OUT3 in Stereo. */
+static void button_show(uint8_t *b, int on)
+{
+    void (*show)(uint8_t *, int) = *(void (**)(uint8_t *, int))(*(uint8_t **)b + 0x2c);
+    show(b, on);
+}
+
+/* The OUT3 buttons: "USB" while USB is selected or OUT 2 Mode is Stereo (then shown: the page hid
+ * them), else "OUT3". */
+static void usb_button(uint8_t *page, int usb, int sends)
+{
+    uint8_t *b = page + PAGE_BUTTONS + SEND_OUT3 * BUTTON_SIZE;
+    int stereo = !out2_mono();
+    for (unsigned row = 1; row < 3; row++) {
+        button_label(b + row * ROW_SIZE, usb || stereo ? "USB" : "OUT3");
+        if (stereo)
+            button_show(b + row * ROW_SIZE, 1);
+    }
+    if (usb && sends)
+        for (unsigned row = 0; row < 3; row++)
+            button_lit(b + row * ROW_SIZE, 1);
 }
 
 static void cue_button(uint8_t *page, int cueb)
@@ -112,9 +165,12 @@ void rt_select(uint8_t *page, unsigned index)
     int sends = *(uint32_t *)(page + PAGE_MODE) != 0;
     if (sends && index == SEND_CUEB && !cue_mono())
         index = SEND_CUE;
+    if (sends && index == SEND_OUT3 && !out2_mono())
+        index = SEND_USB;
     mixer_select(page, index);
     if (sends)
         cue_button(page, index == SEND_CUEB);
+    usb_button(page, sends && index == SEND_USB, sends);
 }
 
 /* At 0x0812e4d8, a button press (index 0-5). CUE pressed while CUE is shown, in Mono: CUE B. */
@@ -123,6 +179,9 @@ void rt_select_button(uint8_t *page, unsigned index)
     if (*(uint32_t *)(page + PAGE_MODE) != 0 && index == SEND_CUE
         && *(uint32_t *)(page + PAGE_SENDS_INDEX) == SEND_CUE && cue_mono())
         index = SEND_CUEB;
+    if (*(uint32_t *)(page + PAGE_MODE) != 0 && index == SEND_OUT3
+        && *(uint32_t *)(page + PAGE_SENDS_INDEX) == SEND_OUT3)
+        index = SEND_USB;                         /* (in Stereo rt_select makes any OUT3 USB) */
     rt_select(page, index);
 }
 
@@ -131,16 +190,34 @@ void rt_select_button(uint8_t *page, unsigned index)
  * is unused on stock: it becomes CUE2's. */
 #define ARROW_CUEB 6u
 
+#define ARROW_OUT3 4u
+#define ARROW_NONE 7u                 /* shows none */
+
+static void arrow_from(uint8_t *fader, unsigned arrow, uint16_t ch, uint16_t id, int shown)
+{
+    int v = 0;
+    get_setting(SETTINGS, &ch, &id, &v);
+    arrow_range(fader, arrow, -60.f, 0.f);
+    arrow_set(fader, arrow, (float)v / 1000.f * 60.f - 60.f, shown);
+}
+
 /* In the strip refresh, right after the loop that sets arrows 0-4, in place of "mov.w sb, #0": sets
- * arrow 6 from the track's CUE2 (as the loop does, value / 1000 * 60 - 60), shown only in Mono. */
+ * arrow 6 from the track's CUE2 (as the loop does, value / 1000 * 60 - 60), shown only in Mono; and
+ * in OUT 2 Mode Stereo, where OUT3 isn't used, OUT3's arrow 4 from the track's USB send. */
 void rt_arrow_cueb(uint8_t *fader, const int16_t *ch)
 {
-    const uint16_t c = (uint16_t)*ch, id = ID_CUEB;
-    int v = 0;
-    int mono = cue_mono();
-    get_setting(SETTINGS, &c, &id, &v);
-    arrow_range(fader, ARROW_CUEB, -60.f, 0.f);
-    arrow_set(fader, ARROW_CUEB, (float)v / 1000.f * 60.f - 60.f, mono);
+    arrow_from(fader, ARROW_CUEB, (uint16_t)*ch, ID_CUEB, cue_mono());
+    if (!out2_mono())
+        arrow_from(fader, ARROW_OUT3, (uint16_t)*ch, ID_USB, 1);
+}
+
+/* The arrow a fader shows for one of our sends: CUE2 6; USB 4 in Stereo, none in Mono. */
+void rt_fader_arrow(uint8_t *strip, unsigned id)
+{
+    if (id == ID_CUEB)
+        strip_arrow(strip, ARROW_CUEB);
+    else if (id == ID_USB)
+        strip_arrow(strip, out2_mono() ? ARROW_NONE : ARROW_OUT3);
 }
 
 __attribute__((naked)) void rt_arrow_hook(void)
@@ -155,20 +232,15 @@ __attribute__((naked)) void rt_arrow_hook(void)
         "bx lr\n");
 }
 
-/* At 0x0812dfa0, in place of "bhs.w 0x812ddfc" (a fader's send id >= 0x174: no arrow): with CUE2
- * selected, the faders show CUE2's arrow (0x0812d708). r3 is the id, r6 the strip; 0x0812ddfc is the
- * function's return. */
+/* At 0x0812dfa0, in place of "bhs.w 0x812ddfc" (a fader's send id >= 0x174: no arrow): with CUE2 or
+ * USB selected, the arrow rt_fader_arrow picks. r3 is the id, r6 the strip; 0x0812ddfc is the
+ * function's return, which restores everything from the stack (lr isn't used). */
 __attribute__((naked)) void rt_fader_hook(void)
 {
     __asm volatile(
-        "movw r2, #0x1d9\n"
-        "cmp r3, r2\n"
-        "bne 1f\n"
         "mov r0, r6\n"
-        "movs r1, #6\n"
-        "ldr r3, =0x0812d709\n"
-        "blx r3\n"
-        "1:\n"
+        "mov r1, r3\n"
+        "bl rt_fader_arrow\n"
         "ldr r3, =0x0812ddfd\n"
         "bx r3\n"
         ".ltorg\n");
@@ -178,6 +250,22 @@ static uint8_t *track_cue_knob(void)
 {
     uint8_t *root = UI_ROOT;
     return root ? root + TRACK_PAGE + TRACK_CUE_KNOB : 0;
+}
+
+static uint8_t *track_out3_knob(void)
+{
+    uint8_t *root = UI_ROOT;
+    return root ? root + TRACK_PAGE + TRACK_OUT3_KNOB : 0;
+}
+
+/* The id the TRACK page's OUT3 knob shows: USB in OUT 2 Mode Stereo; in Mono, USB if it shows it now,
+ * else OUT3. */
+unsigned rt_track_out3_id(void)
+{
+    uint8_t *k = track_out3_knob();
+    if (!out2_mono() || (k && *(uint16_t *)(k + KNOB_ID) == ID_USB))
+        return ID_USB;
+    return ID_OUT3;
 }
 
 /* The id the TRACK page's CUE knob shows: CUE2 if it shows it now and CUE Mode is Mono, else CUE. */
@@ -194,32 +282,42 @@ unsigned rt_track_cue_id(void)
  * it between CUE and CUE2. The first tap only moves the encoders, as on stock. */
 int rt_knob_event(uint8_t *knob, const uint16_t *ev)
 {
-    uint8_t *cue = track_cue_knob();
-    int again = ev[0] == EV_TAP && knob == cue && cue &&
+    uint8_t *cue = track_cue_knob(), *out3 = track_out3_knob();
+    int again = ev[0] == EV_TAP && cue && (knob == cue || knob == out3) &&
                 *(uint32_t *)(cue - TRACK_CUE_KNOB + TRACK_BANK) == BANK_SENDS;
     int r = knob_event(knob, ev);
-    if (again && cue_mono()) {
-        uint16_t ch = *(uint16_t *)(knob + KNOB_CHANNEL);
-        uint16_t id = *(uint16_t *)(knob + KNOB_ID) == ID_CUEB ? ID_CUE : ID_CUEB;
-        int v = 0;
-        get_setting(SETTINGS, &ch, &id, &v);
-        knob_show(knob, id, v, 1);
-    }
+    if (!again)
+        return r;
+    uint16_t id = *(uint16_t *)(knob + KNOB_ID);
+    if (knob == cue && cue_mono())
+        id = id == ID_CUEB ? ID_CUE : ID_CUEB;
+    else if (knob == out3 && out2_mono())
+        id = id == ID_USB ? ID_OUT3 : ID_USB;
+    else
+        return r;
+    uint16_t ch = *(uint16_t *)(knob + KNOB_CHANNEL);
+    int v = 0;
+    get_setting(SETTINGS, &ch, &id, &v);
+    knob_show(knob, id, v, 1);
     return r;
 }
 
 /* In the TRACK page's refresh (0x08132900), in place of the three "movw rN, #0x15d" for the CUE knob:
  * the id it shows, in the same register, every other register kept. */
-#define TRACK_ID_HOOK(reg, saved)                       \
-    __attribute__((naked)) void rt_track_id_##reg(void) \
+#define TRACK_ID_HOOK(name, fn, reg, saved)             \
+    __attribute__((naked)) void name(void)              \
     {                                                   \
         __asm volatile(                                 \
             "push {" saved ", r12, lr}\n"               \
-            "bl rt_track_cue_id\n"                      \
+            "bl " #fn "\n"                              \
             "mov " #reg ", r0\n"                        \
             "pop {" saved ", r12, lr}\n"                \
             "bx lr\n");                                 \
     }
-TRACK_ID_HOOK(r3, "r0, r1, r2, r4")
-TRACK_ID_HOOK(r1, "r0, r2, r3, r4")
-TRACK_ID_HOOK(r2, "r0, r1, r3, r4")
+TRACK_ID_HOOK(rt_track_id_r3, rt_track_cue_id, r3, "r0, r1, r2, r4")
+TRACK_ID_HOOK(rt_track_id_r1, rt_track_cue_id, r1, "r0, r2, r3, r4")
+TRACK_ID_HOOK(rt_track_id_r2, rt_track_cue_id, r2, "r0, r1, r3, r4")
+/* The same for the OUT3 knob's three "movw rN, #0x15f". */
+TRACK_ID_HOOK(rt_track_out3_r3, rt_track_out3_id, r3, "r0, r1, r2, r4")
+TRACK_ID_HOOK(rt_track_out3_r1, rt_track_out3_id, r1, "r0, r2, r3, r4")
+TRACK_ID_HOOK(rt_track_out3_r2, rt_track_out3_id, r2, "r0, r1, r3, r4")

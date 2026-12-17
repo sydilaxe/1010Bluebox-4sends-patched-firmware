@@ -11,13 +11,17 @@ latency patch from [1010Bluebox-patching-dev](https://github.com/sydilaxe/1010Bl
 - **USB return as an input:** USB becomes its own source in the track input grid, so no analog input
   is taken over.
 
-Split cue is built as the **routing** add-on (`addons/routing.json`, 0.2.5; it shows **1.5.4r**, release
-1.75). On MAIN → B set **CUE Mode** to Mono; on the MIXER sends page press **CUE** twice for each track's
-**CUE2** (CUE B); on the TRACK page, tap the CUE knob a second time (the first tap selects its row as usual). Both save with the project. 0.2.0 was tried on a bluebox (the audio works); 0.2.1-0.2.5 (faders, TRACK page, version 1.5.4r, CUE2's arrow) are untested. Build it from the official file:
+Split cue and the USB send bus are built as the **routing** add-on (`addons/routing.json`, 0.3.1; it shows
+**1.6SU**, release 1.77). On MAIN → B set **CUE Mode** to Mono; on the MIXER sends page press **CUE** twice for each track's
+**CUE2** (CUE B); on the TRACK page, tap the CUE knob a second time (the first tap selects its row as usual). Both save with the project. 0.2.0 was tried on a bluebox (the audio works); 0.2.1-0.2.5 (faders, TRACK page, version 1.5.4r, CUE2's arrow) are untested.
+
+**USB send (0.3.0, untested):** on MAIN set **USB Send** to BUS and **USB Bus** to Pre or Post Fader. Each
+track's **USB** level: on the MIXER sends page the OUT3 button (USB while OUT 2 Mode is Stereo; in Mono
+press OUT3 twice); on the TRACK page the OUT3 knob (USB in Stereo; in Mono tap it a second time). Build it from the official file:
 
     python3 patch_bluebox.py BLUEBOX.BIN --addon routing --output routing/BLUEBOX.BIN
 
-How it hooks the firmware: [docs/routing.md](docs/routing.md). The USB parts aren't built yet. The rest of
+How it hooks the firmware: [docs/routing.md](docs/routing.md). The USB return as an input isn't built yet. The rest of
 this README is the latency patch's, as it was when copied.
 
 ---
