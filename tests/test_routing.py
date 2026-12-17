@@ -1,5 +1,6 @@
-"""Tests for the routing add-on (addons/routing.json, src/rt_m7.c), run on an emulated Cortex-M7 with
-the real firmware around them: the add-on calls the firmware's own send, bus and event routines.
+"""Tests for the routing add-on (addons/routing.json, src/rt_m7.c, src/rt_m4.c), run in an emulator with
+the real firmware around them: the add-on calls the firmware's own send, bus, event and settings
+routines.
 
     BLUEBOX_BIN=/path/official/BLUEBOX.BIN python3 -m pytest tests/test_routing.py
 
@@ -31,7 +32,9 @@ try:
 except ImportError:
     unicorn = None
 
-SYM = {k: int(v, 16) for k, v in RT["patches"][0]["symbols"].items()}
+CODE = [p for p in RT["patches"] if "symbols" in p]
+SYM = {k: int(v, 16) for k, v in CODE[0]["symbols"].items()}       # audio core (M7)
+SYM4 = {k: int(v, 16) for k, v in CODE[1]["symbols"].items()}      # screens (M4)
 STATE = 0x2404C400
 # struct rt_state (src/rt_m7.c)
 S_MAGIC, S_MODE, S_OUT, S_FRESH, S_CUEB = 0x00, 0x04, 0x08, 0x0C, 0x10
@@ -40,7 +43,7 @@ S_POST = S_PRE + 0x18 * 12
 S_BL = S_POST + 0x18 * 12
 S_BR = S_BL + 4 * 64
 RET = 0x08000100
-ID_CUEB, ID_CUE_MODE, T_GLOBAL = 0x2C0, 0x2C1, 0x18
+ID_CUEB, ID_CUE_MODE, T_GLOBAL = 0x1D9, 0x1DA, 0x18
 N = 32
 
 # where the test builds the engine's objects
@@ -77,10 +80,14 @@ class Table(unittest.TestCase):
                 self.assertEqual([norm(i.mnemonic + " " + i.op_str) for i in ins], [norm(w) for w in want.split("; ")])
 
     def test_code_fits_the_gap_below_the_patch(self):
-        code = RT["patches"][0]
-        at, size = int(code["address"], 16), len(bytes.fromhex(code["new"]))
-        self.assertGreaterEqual(at, 0x0808A0D0)
-        self.assertLessEqual(at + size, 0x080D4000)
+        for code, (lo, hi) in zip(CODE, ((0x080D0000, 0x080D4000), (0x080D4000, 0x080D6000))):
+            at, size = int(code["address"], 16), len(bytes.fromhex(code["new"]))
+            self.assertGreaterEqual(at, lo)
+            self.assertLessEqual(at + size, hi)
+
+    def test_new_ids_are_in_the_settings_table(self):
+        # the M4 keeps definitions in a table indexed by id, up to 0x20a (0x08134c04)
+        self.assertLessEqual(max(ID_CUEB, ID_CUE_MODE), 0x20A)
 
 
 class Emu:
@@ -244,6 +251,19 @@ class SplitCue(unittest.TestCase):
             self.assertAlmostEqual(l[k], g * self.post[0][0][k], places=5)
             self.assertAlmostEqual(r[k], g * self.post[0][0][k], places=5)
 
+    def test_cue_mode_from_main(self):
+        # the screens' setter sends MAIN's settings with target 0x0c, which lands in the mixer's queue
+        e = self.e
+        e.event(MIX_NODE, MIX_NODE, ID_CUE_MODE, 1)
+        self.block()
+        self.assertEqual(e.r32(STATE + S_MODE), 1)
+        e.event(MIX_NODE, MIX_NODE, ID_CUE_MODE, 0)
+        self.block()
+        self.assertEqual(e.r32(STATE + S_MODE), 0)
+        e.event(MIX_NODE, 3, ID_CUE_MODE, 1)                  # a track's: not ours
+        self.block()
+        self.assertEqual(e.r32(STATE + S_MODE), 0)
+
     def test_stereo_mode_mixes_nothing(self):
         e = self.e
         e.event(MIX_NODE, 0, ID_CUEB, 1000)
@@ -313,8 +333,311 @@ class SplitCue(unittest.TestCase):
                          (CTX, 0x0D, 0x1234, MIXER, CTX))
         self.assertEqual(e.r32(STATE + S_FRESH), 1, "rt_mix ran")
 
+    def level_reported(self, selected, index):
+        """Run the strip routine's pick of the level it reports for the shown send (0x0804f9a6)."""
+        e = self.e
+        strip = MIXER + 0x20 + index * 0x130
+        e.wf(strip + 0x30, [0.123])
+        e.uc.mem_write(MIXER + 0xE6C, struct.pack("<H", selected))
+        sp = e.reg("sp")
+        e.uc.mem_write(sp + 0x14, struct.pack("<I", index))
+        e.reg("r4", strip)
+        e.reg("r8", MIXER)
+        e.reg("r0", 0x1111)
+        e.reg("r1", 0x2222)
+        e.reg("lr", 0x0804F9A7)
+        e.run(0x0804F9A6, 0x0804F9AA)
+        self.assertEqual((e.reg("r0"), e.reg("r1"), e.reg("sp")), (0x1111, 0x2222, sp), "registers kept")
+        return struct.unpack("<f", struct.pack("<I", e.reg("s1")))[0]
+
+    def test_mixer_page_shows_cue_b_levels(self):
+        e = self.e
+        e.event(MIX_NODE, 1, ID_CUEB, 700)
+        self.block()
+        value = lambda i: struct.unpack("<f", e.uc.mem_read(STATE + S_PRE + 0x18 * i + 8, 4))[0]  # noqa: E731
+        self.assertAlmostEqual(value(1), -12.0, places=3, msg="the value as set: dB, as the stock sends keep it")
+        self.assertLess(value(0), -60.0, "a track never set shows as off, not 0 dB")
+        self.assertAlmostEqual(self.level_reported(ID_CUEB, 1), value(1), places=6)
+        self.assertAlmostEqual(self.level_reported(ID_CUEB, 0), value(0), places=6)
+        self.assertAlmostEqual(self.level_reported(0x180, 1), 0.123, places=6, msg="other ids: as stock")
+
     def test_output_node_vtable(self):
         self.assertEqual(struct.unpack_from("<I", self.image, 0x0806AA00 - BASE)[0], SYM["rt_out"] | 1)
+
+# the M4's own objects, where the firmware has them (RAM at 0x30000000)
+DEFS_PTR = 0x3001EB30       # -> the settings definitions table, 0x1c bytes per id
+SETTINGS = 0x300173D0       # settings: track sets at +0xc08 + track * 0x30, MAIN's at +0xe78
+PAGE = 0x24040000           # a MIXER page object (the test's)
+TABLE = 0x24060000          # the definitions table (the test's)
+
+
+class Screens(unittest.TestCase):
+    """src/rt_m4.c in the M4 firmware around it. Routines that draw (the page's own select, button
+    labels and lights, a fader's colour) are replaced by recorders; the settings ones are real."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not FIRMWARE:
+            raise unittest.SkipTest("set BLUEBOX_BIN to the official desktop 1.5.2 BLUEBOX.BIN")
+        with open(FIRMWARE, "rb") as f:
+            cls.image = pb.build(f.read(), M, ADDONS, "patched", "routing")
+
+    def setUp(self):
+        e = self.e = Emu(self, self.image)
+        e.uc.mem_map(0x30000000, 0x40000)
+        self.calls = []
+        for name, at in (("select", 0x0812E2E0), ("label", 0x0813820C), ("lit", 0x08138220),
+                         ("arrow", 0x0812D708), ("knob_event", 0x08127E98), ("knob_show", 0x08127B84),
+                         ("arrow_range", 0x081413CA), ("arrow_set", 0x08141398)):
+            e.uc.hook_add(unicorn.UC_HOOK_CODE, self.recorder(name), begin=at, end=at)
+
+    def recorder(self, name):
+        def hook(uc, at, size, data):
+            e = self.e
+            r0, r1 = e.reg("r0"), e.reg("r1")
+            if name == "label":
+                r1 = bytes(uc.mem_read(r1, 16)).split(b"\0")[0].decode()
+            f = lambda r: round(struct.unpack("<f", struct.pack("<I", e.reg(r)))[0], 3)  # noqa: E731
+            if name == "knob_show":
+                self.calls.append((name, r0, r1, e.reg("r2"), e.reg("r3")))
+            elif name == "arrow_range":
+                self.calls.append((name, r0, r1, f("s0"), f("s1")))
+            elif name == "arrow_set":
+                self.calls.append((name, r0, r1, f("s0"), e.reg("r2")))
+            else:
+                self.calls.append((name, r0, r1))
+            if name == "select":                                 # as the page does: remember the index
+                mode = e.r32(PAGE + 0xD26C)
+                e.w32(PAGE + 0xD270 + 4 * mode, r1)
+            e.reg("pc", e.reg("lr"))
+        return hook
+
+    def cstr(self, a):
+        return bytes(self.e.uc.mem_read(a, 32)).split(b"\0")[0].decode()
+
+    # settings -------------------------------------------------------------------------------
+
+    def test_definitions(self):
+        e = self.e
+        e.w32(DEFS_PTR, TABLE)
+        key, label = TABLE + 0x4000, TABLE + 0x4010
+        e.uc.mem_write(key, b"stock\0")
+        e.uc.mem_write(label, b"Stock:\0")
+        sp = e.reg("sp")
+        e.uc.mem_write(sp, struct.pack("<iiI", -5, 5, key))     # the builder's stack arguments
+        e.call(SYM4["rt_defs"], TABLE, 0x117, 3, label)
+        rec = lambda i: struct.unpack_from("<HBxIIIiiI", e.uc.mem_read(TABLE + i * 0x1C, 0x1C))  # noqa: E731
+        self.assertEqual(rec(0x117)[:3] + rec(0x117)[5:], (0x117, 3, label, -5, 5, key), "the stock one, as passed")
+        i, kind, lab, names, count, lo, hi, k = rec(ID_CUEB)
+        self.assertEqual((i, kind, lo, hi), (ID_CUEB, 8, 0, 1000), "a send, like CUE")
+        self.assertEqual((self.cstr(lab), self.cstr(k)), ("CUE2:", "aux1bsend"))
+        i, kind, lab, names, count, lo, hi, k = rec(ID_CUE_MODE)
+        self.assertEqual((i, kind, count), (ID_CUE_MODE, 5, 2), "a list of two")
+        self.assertEqual((self.cstr(lab), self.cstr(k)), ("CUE Mode:", "cuemode"))
+        self.assertEqual([self.cstr(e.r32(names + 4 * n)) for n in range(2)], ["Stereo", "Mono"])
+        # the key a project is saved under, as the firmware looks it up (0x08136134)
+        e.call(0x08136134, ID_CUEB)
+        self.assertEqual(self.cstr(e.reg("r0")), "aux1bsend")
+
+    def defaults(self, kind, at):
+        """A settings set made by the firmware's own defaults routine (0x081202b8)."""
+        e = self.e
+        entries = at + 0x100
+        e.uc.mem_write(at, struct.pack("<IIBxHH", 0, entries, 0, 0, 0x44) + b"\0" * 2)
+        e.uc.mem_write(entries, b"\0" * 0x44 * 8)
+        e.uc.mem_write(at + 0x80, bytes([kind]))
+        e.call(0x081202B8, at, at + 0x80)
+        n = struct.unpack("<H", e.uc.mem_read(at + 0xA, 2))[0]
+        return [struct.unpack("<Hxxi", e.uc.mem_read(entries + 8 * k, 8)) for k in range(n)]
+
+    def test_track_defaults(self):
+        got = self.defaults(1, 0x24050000)
+        self.assertEqual(len(got), 52)
+        self.assertEqual(got[-2:], [(0x173, 1), (ID_CUEB, 0)])
+
+    def test_main_defaults(self):
+        got = self.defaults(2, 0x24050000)
+        self.assertEqual(len(got), 65)
+        self.assertEqual(got[-2:], [(0x162, 0), (ID_CUE_MODE, 0)])
+        self.assertLessEqual(len(got), 0x44, "within the set's room")
+
+    # the MIXER page ---------------------------------------------------------------------------
+
+    def cue_mode(self, mono):
+        """MAIN's settings, as the real getter (0x08121b50) reads them: one entry, CUE Mode."""
+        e = self.e
+        entries = 0x30030000
+        e.uc.mem_write(entries, struct.pack("<Hxxi", ID_CUE_MODE, mono))
+        e.uc.mem_write(SETTINGS + 0xE78, struct.pack("<IIBxHH", 0, entries, 2, 1, 0x44))
+
+    def page(self, mode, index):
+        self.e.w32(PAGE + 0xD26C, mode)
+        self.e.w32(PAGE + 0xD270 + 4 * mode, index)
+        self.calls = []
+
+    CUE_BUTTONS = [PAGE + 0xBEA4 + row * 0x3C0 for row in range(3)]
+
+    def test_cue_pressed_twice_in_mono_is_cue_b(self):
+        self.cue_mode(1)
+        self.page(1, 3)
+        self.e.call(SYM4["rt_select_button"], PAGE, 3)
+        b = self.CUE_BUTTONS
+        self.assertEqual(self.calls, [("select", PAGE, 6), ("label", b[1], "CUE2"), ("label", b[2], "CUE2"),
+                                      ("lit", b[0], 1), ("lit", b[1], 1), ("lit", b[2], 1)])
+        self.calls = []
+        self.e.call(SYM4["rt_select_button"], PAGE, 3)           # and back
+        self.assertEqual(self.calls, [("select", PAGE, 3), ("label", b[1], "CUE"), ("label", b[2], "CUE")])
+
+    def test_other_buttons_and_first_press(self):
+        self.cue_mode(1)
+        b = self.CUE_BUTTONS
+        for cur, pressed in ((0, 3), (6, 4), (3, 1)):
+            self.page(1, cur)
+            self.e.call(SYM4["rt_select_button"], PAGE, pressed)
+            self.assertEqual(self.calls, [("select", PAGE, pressed), ("label", b[1], "CUE"), ("label", b[2], "CUE")])
+
+    def test_stereo_keeps_cue(self):
+        self.cue_mode(0)
+        self.page(1, 3)
+        self.e.call(SYM4["rt_select_button"], PAGE, 3)
+        self.assertEqual(self.calls[0], ("select", PAGE, 3))
+        self.page(1, 6)                                          # CUE B shown, then Stereo chosen
+        self.e.call(SYM4["rt_select"], PAGE, 6)
+        self.assertEqual(self.calls[0], ("select", PAGE, 3))
+
+    def test_setup_keeps_cue_b_in_mono(self):
+        self.cue_mode(1)
+        self.page(1, 6)
+        self.e.call(SYM4["rt_select"], PAGE, 6)
+        self.assertEqual(self.calls[:3], [("select", PAGE, 6), ("label", self.CUE_BUTTONS[1], "CUE2"),
+                                          ("label", self.CUE_BUTTONS[2], "CUE2")])
+
+    def test_volume_row_untouched(self):
+        self.cue_mode(1)
+        self.page(0, 3)
+        self.e.call(SYM4["rt_select_button"], PAGE, 3)
+        self.assertEqual(self.calls, [("select", PAGE, 3)])
+
+    def test_button_and_setup_sites(self):
+        e = self.e
+        self.cue_mode(1)
+        for site, fn in ((0x0812E4D8, "rt_select_button"), (0x0812E6A4, "rt_select")):
+            self.page(1, 2)
+            e.reg("r0", PAGE)
+            e.reg("r1", 2)
+            e.reg("lr", 0)
+            e.run(site, site + 4)
+            self.assertEqual(self.calls[0], ("select", PAGE, 2), fn)
+
+    def fader(self, pid):
+        e = self.e
+        fader = 0x24070000
+        e.w32(PAGE + 0xB000 + 0xCA0, pid)
+        e.reg("r4", PAGE + 0xB000)
+        e.reg("r6", fader)
+        self.calls = []
+        e.run(0x0812DF98, 0x0812DDFC)
+        return fader
+
+    def test_strip_refresh_sets_cue2s_arrow(self):
+        e = self.e
+        for mono in (1, 0):
+            self.track(mono, 0x15D)                              # track 3: CUE 500, CUE2 640
+            fader, track = 0x30033000, 0x30033100
+            e.uc.mem_write(track, struct.pack("<h", 2))
+            e.reg("r7", fader)
+            e.reg("r5", track)
+            e.reg("r9", 0x1234)
+            keep = {r: 0x2000 + i for i, r in enumerate(("r0", "r1", "r2", "r3", "r12"))}
+            for r, v in keep.items():
+                e.reg(r, v)
+            sp = e.reg("sp")
+            e.run(0x0812DF00, 0x0812DF04)
+            self.assertEqual(self.calls, [("arrow_range", fader, 6, -60.0, 0.0),
+                                          ("arrow_set", fader, 6, round(640 / 1000 * 60 - 60, 3), mono)])
+            self.assertEqual({r: e.reg(r) for r in keep}, keep)
+            self.assertEqual((e.reg("r9"), e.reg("sp"), e.reg("r7")), (0, sp, fader))
+            e.uc.mem_unmap(self.ROOT, 0x50000)
+
+    # the TRACK page ------------------------------------------------------------------------------
+
+    ROOT = 0x31000000           # the interface's pages (the firmware keeps the pointer at 0x3000d9fc)
+    KNOB = ROOT + 0x2AE18 + 0xD6A8
+    BANK = ROOT + 0x2AE18 + 0xEBBC  # the encoders' row: 1 = the sends row
+
+    def bank(self, row):
+        self.e.w32(self.BANK, row)
+
+    def track(self, mono, shows, bank=1):
+        e = self.e
+        e.uc.mem_map(self.ROOT, 0x50000)
+        e.w32(0x3000D9FC, self.ROOT)
+        self.cue_mode(mono)
+        e.uc.mem_write(self.KNOB + 0x32, struct.pack("<H", 2))       # track 3's
+        e.uc.mem_write(self.KNOB + 0x94, struct.pack("<H", shows))
+        self.bank(bank)
+        # track 3's settings: CUE 500, CUE B 640
+        entries = 0x30031000
+        e.uc.mem_write(entries, struct.pack("<HxxiHxxi", 0x15D, 500, ID_CUEB, 640))
+        e.uc.mem_write(SETTINGS + 0xC08 + 2 * 0x30, struct.pack("<IIBxHH", 0, entries, 1, 2, 0x44))
+        self.calls = []
+
+    def test_track_refresh_keeps_what_the_knob_shows(self):
+        e = self.e
+        for mono, shows, want in ((1, ID_CUEB, ID_CUEB), (0, ID_CUEB, 0x15D), (1, 0x15D, 0x15D)):
+            if mono == 1 and shows == ID_CUEB:
+                self.track(mono, shows)
+            else:
+                self.cue_mode(mono)
+                e.uc.mem_write(self.KNOB + 0x94, struct.pack("<H", shows))
+            for site, reg in ((0x08132AC8, "r3"), (0x08132AEA, "r1"), (0x08132AFC, "r2")):
+                keep = {r: 0x1000 + i for i, r in enumerate(("r0", "r1", "r2", "r3", "r4", "r12"))}
+                for r, v in keep.items():
+                    e.reg(r, v)
+                sp = e.reg("sp")
+                e.run(site, site + 4)
+                keep[reg] = want
+                self.assertEqual({r: e.reg(r) for r in keep}, keep, (mono, hex(shows), site))
+                self.assertEqual(e.reg("sp"), sp)              # lr: the refresh doesn't use it there
+
+    def knob_event(self, knob, kind, value=0):
+        e = self.e
+        ev = 0x30032000
+        e.uc.mem_write(ev, struct.pack("<H10xi", kind, value))
+        self.calls = []
+        e.call(SYM4["rt_knob_event"], knob, ev)
+
+    def test_first_tap_only_moves_the_encoders(self):
+        self.track(1, 0x15D, bank=0)
+        self.knob_event(self.KNOB, 0x169)
+        self.assertEqual([c[0] for c in self.calls], ["knob_event"])
+
+    def test_second_tap_on_track_cue_knob_flips_it(self):
+        self.track(1, 0x15D)
+        self.knob_event(self.KNOB, 0x169)
+        self.assertEqual(self.calls, [("knob_event", self.KNOB, 0x30032000), ("knob_show", self.KNOB, ID_CUEB, 640, 1)])
+        self.e.uc.mem_write(self.KNOB + 0x94, struct.pack("<H", ID_CUEB))
+        self.knob_event(self.KNOB, 0x169)
+        self.assertEqual(self.calls[1], ("knob_show", self.KNOB, 0x15D, 500, 1))
+
+    def test_no_flip_otherwise(self):
+        self.track(1, 0x15D)
+        other = self.KNOB - 0x3D0
+        for knob, kind, value in ((self.KNOB, 0x168, 0),      # touch released
+                                  (self.KNOB, 0x168, 1),      # touch down
+                                  (self.KNOB, 0x167, 3),      # a turn
+                                  (other, 0x169, 0)):         # another knob tapped
+            self.knob_event(knob, kind, value)
+            self.assertEqual([c[0] for c in self.calls], ["knob_event"], (hex(knob), kind, value))
+        self.cue_mode(0)                                         # Stereo
+        self.knob_event(self.KNOB, 0x169)
+        self.assertEqual([c[0] for c in self.calls], ["knob_event"])
+
+    def test_cue_b_faders_show_arrow_6(self):
+        fader = self.fader(ID_CUEB)
+        self.assertEqual(self.calls, [("arrow", fader, 6)])
+        self.fader(0x180)                                        # anything else of 0x174 and up: as before
+        self.assertEqual(self.calls, [])
 
 
 @unittest.skipUnless(FIRMWARE, "set BLUEBOX_BIN to the official desktop 1.5.2 BLUEBOX.BIN")
@@ -332,13 +655,24 @@ class RealFirmware(unittest.TestCase):
                          pb.build(self.data, M, ADDONS, "patched", "metrics"))
 
     def test_bcd_device_and_version(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0170)
-        self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF06 - BASE], b"1.5.3r")
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0175)
+        self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF06 - BASE], b"1.5.4r")
 
     def test_hooks_replace_what_the_official_file_holds(self):
-        for p in RT["patches"][1:4]:
+        hooks = [p for p in RT["patches"] if "asm_old" in p or p["group"] == "Split cue screens"]
+        self.assertEqual(len(hooks), 17)
+        for p in hooks:
             a = int(p["address"], 16) - BASE
-            self.assertEqual(self.data[a:a + 4].hex(), p["old"])
+            old = bytes.fromhex(p["old"])
+            self.assertEqual(self.data[a:a + len(old)], old, p["address"])
+
+    def test_main_rows(self):
+        rows = struct.unpack_from("<68H", self.out, 0x0814AE70 - BASE)
+        n = rows.index(0)
+        self.assertEqual(n, 26)
+        self.assertEqual(rows[rows.index(0x18C) + 1], ID_CUE_MODE, "CUE Mode right under OUT 2 Mode")
+        self.assertEqual(sorted(rows[:n]), sorted(struct.unpack_from("<25H", self.data, 0x0814AE70 - BASE)
+                                                 + (ID_CUE_MODE,)))
 
     def test_the_state_ram_is_unused_by_both_cores(self):
         for o in range(0, len(self.data) - 3, 2):
