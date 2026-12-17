@@ -437,7 +437,7 @@ class RealFirmware(unittest.TestCase):
         self.assertEqual(pb.build(self.out, M, ADDONS, "patched"), pb.build(self.data, M, ADDONS, "patched"))
 
     def test_bcd_device(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x08076230 - BASE + 12)[0], 0x0161)
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x08076230 - BASE + 12)[0], 0x0163)
 
     def test_only_the_class_table_points_into_the_new_code(self):
         code = [(int(p["address"], 16), int(p["address"], 16) + len(bytes.fromhex(p["old"])))

@@ -1,13 +1,13 @@
 {
   "name": "metrics",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "title": "USB metrics",
   "needs": {
     "patch": "bluebox USB latency patch",
-    "version": "1.1.4"
+    "version": "1.1.5"
   },
-  "shows": "1.5.3u",
-  "bcdDevice": "1.61",
+  "shows": "1.5.4u",
+  "bcdDevice": "1.63",
   "description": "Counters inside the bluebox (buffer fills, drops, missed packets, engine load), read by the host with a USB vendor request. Applies on top of the patch; removing it gives the patched file back byte for byte. Layout and use: docs/metrics.md.",
   "patches": [
     {
@@ -349,9 +349,9 @@
     {
       "group": "Metrics",
       "address": "0x0807623c",
-      "old": "6001",
-      "new": "6101",
-      "what": "Device release (bcdDevice) 1.60 -> 1.61: the metrics build. Removing the add-on gives 1.60 back."
+      "old": "6201",
+      "new": "6301",
+      "what": "Device release (bcdDevice) 1.62 -> 1.63: the metrics build. Removing the add-on gives 1.62 back."
     },
     {
       "group": "Metrics",

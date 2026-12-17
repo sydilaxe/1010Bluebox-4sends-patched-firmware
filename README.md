@@ -2,7 +2,7 @@
 
 A second unofficial firmware for the **1010music bluebox desktop, firmware 1.5.2**, built on the USB
 latency patch from [1010Bluebox-patching-dev](https://github.com/sydilaxe/1010Bluebox-patching-dev)
-(this repository starts from its main at 927c331, patch 1.1.4). It adds routing:
+(this repository starts from its main at 927c331, patch 1.1.4, and has patch 1.1.5 from fd5ab84 on). It adds routing:
 
 - **Split cue:** CUE Mode Mono puts the CUE sends on the PHONES left channel and a new per-track CUE B
   send on the right, the way OUT 2 Mode Mono splits OUT2 and OUT3.
@@ -11,8 +11,8 @@ latency patch from [1010Bluebox-patching-dev](https://github.com/sydilaxe/1010Bl
 - **USB return as an input:** USB becomes its own source in the track input grid, so no analog input
   is taken over.
 
-Split cue and the USB send bus are built as the **routing** add-on (`addons/routing.json`, 0.4.3; it shows
-**1.6SU**, release 1.82). On MAIN → B set **CUE Mode** to Mono; on the MIXER sends page press **CUE** twice for each track's
+Split cue and the USB send bus are built as the **routing** add-on (`addons/routing.json`, 0.4.4, on patch 1.1.5; it shows
+**1.6SU**, release 1.84). On MAIN → B set **CUE Mode** to Mono; on the MIXER sends page press **CUE** twice for each track's
 **CUE2** (CUE B); on the TRACK page, tap the CUE knob a second time (the first tap selects its row as usual). Both save with the project. 0.2.0 was tried on a bluebox (the audio works); 0.2.1-0.2.5 (faders, TRACK page, version 1.5.4r, CUE2's arrow) are untested.
 
 **USB send (0.3.0, untested):** on MAIN set **USB Send** to BUS and **USB Bus** to Pre or Post Fader. Each
@@ -21,9 +21,9 @@ press OUT3 twice); on the TRACK page the OUT3 knob (USB in Stereo; in Mono tap i
 
     python3 patch_bluebox.py BLUEBOX.BIN --addon routing --output routing/BLUEBOX.BIN
 
-With the metrics add-on too, for BrickIO Probe (release 1.83): `--addon routing-metrics`.
+With the metrics add-on too, for BrickIO Probe (release 1.85): `--addon routing-metrics`.
 
-How it hooks the firmware: [docs/routing.md](docs/routing.md). **USB In (0.4.1; 0.4.0 put the return on input 1's left channel; 0.4.2 fixes the USB send controls, which had OUT 2 Mode backwards; 0.4.3 makes a saved USB In work after power-on):** on MAIN set **USB In** to a track number: that track hears the USB return in
+How it hooks the firmware: [docs/routing.md](docs/routing.md). **USB In (0.4.1; 0.4.0 put the return on input 1's left channel; 0.4.2 fixes the USB send controls, which had OUT 2 Mode backwards; 0.4.3 makes a saved USB In work after power-on; 0.4.4 moves to patch 1.1.5 and shows the USB In track's meter in stereo):** on MAIN set **USB In** to a track number: that track hears the USB return in
 stereo instead of its own source, and no input port is taken over. The rest of
 this README is the latency patch's, as it was when copied.
 
@@ -33,7 +33,7 @@ this README is the latency patch's, as it was when copied.
 
 An unofficial firmware patch for the **1010music bluebox desktop, firmware 1.5.2**, that lowers its USB
 audio latency (up to ~8 ms less round trip) and makes it easier to schedule behind a USB 2 hub. Nothing
-else changes. The patched bluebox shows **1.5.3u** on its screens and reports itself as release 1.60.
+else changes. The patched bluebox shows **1.5.4u** (1.5.3u up to patch 1.1.4) on its screens and reports itself as release 1.62.
 
 > [!WARNING]
 > Not made, endorsed or supported by 1010music. Keep a copy of your original `BLUEBOX.BIN` and back up
@@ -53,8 +53,8 @@ The bluebox keeps one 8 ms ring each way between USB and its audio engine.
   backlog the first time the computer reads: the ring is held at **2 ms** from then on.
 - **Descriptors:** both audio endpoints declare 294 bytes, the most a packet ever carries, instead of
   320, so a USB 2 hub's scheduler reserves less time for them. The device release (`bcdDevice`) reads
-  1.60, so a host can tell this firmware from the official one (1.13). Each patch build gets its own
-  number: 1.53 was 1.1.0, 1.54 was 1.1.1, 1.56 was 1.1.2, 1.58 was 1.1.3, 1.60 is 1.1.4.
+  1.62, so a host can tell this firmware from the official one (1.13). Each patch build gets its own
+  number: 1.53 was 1.1.0, 1.54 was 1.1.1, 1.56 was 1.1.2, 1.58 was 1.1.3, 1.60 was 1.1.4, 1.62 is 1.1.5.
 - **Feedback (1.1.2):** the loop that sets how fast the computer sends keeps a running correction
   (its integrator) that the official firmware never clears after power-on. A stall or a freeze with the
   stream left open winds it up to its limit, +146 Hz, and every later stream, even after reconnecting,
@@ -69,6 +69,10 @@ The bluebox keeps one 8 ms ring each way between USB and its audio engine.
   frames) can't fill the ring however much it is asked, and the integrator climbed to +166 Hz over a
   run, draining the host's own buffer into xruns. 1.1.4 limits it to ±19.5 Hz (400 ppm, more than any
   crystal's error). Clean runs never reach the limit.
+- **Start at the target (1.1.5):** each playback stream started with the ring at 96 frames, the
+  pre-fill from 1.1.0, while the loop holds it at 144. The first windows then asked for up to ~15 Hz more
+  and the ring overshot before settling, over about 15 s. 1.1.5 starts the ring at 144 frames, so a
+  stream opens already where the loop wants it. Latency once running is unchanged.
 
 | Inside the bluebox | Official 1.5.2 | 1.5.3u 1.0 | 1.5.3u 1.1 |
 |---|---|---|---|
@@ -102,7 +106,7 @@ python3 patch_bluebox.py BLUEBOX.BIN --output patched/BLUEBOX.BIN
 ```
 
 Then install the new `BLUEBOX.BIN` the same way as an official update. The start-up and TOOLS screens
-read **1.5.3u**.
+read **1.5.4u**.
 
 Only the official 1.5.2 file is accepted, by its SHA-256 (`38a7944c…22607126`). Other versions, the
 bluebox Euro's firmware and already-modified files are refused. The output is checked both ways before
@@ -129,7 +133,7 @@ python3 patch_bluebox.py BLUEBOX.BIN --addon metrics --output metrics/BLUEBOX.BI
 python3 patch_bluebox.py metrics/BLUEBOX.BIN --output patched/BLUEBOX.BIN      # take it off again
 ```
 
-The bluebox reports release 1.61 with it, 1.60 without. Taking it off gives the patched file back byte
+The bluebox reports release 1.63 with it, 1.62 without. Taking it off gives the patched file back byte
 for byte, and `--restore` still goes all the way to the official file. Details:
 [docs/metrics.md](docs/metrics.md).
 
@@ -156,6 +160,7 @@ for byte, and `--restore` still goes all the way to the official file. Details:
 | [patcher.html](patcher.html) | the browser patcher: one file, its table copied in by `tools/build_html.py` |
 | [docs/firmware-notes.md](docs/firmware-notes.md) | the USB audio path in the firmware, with addresses |
 | [docs/testing.md](docs/testing.md) | testing on a bluebox |
+| [docs/context.md](docs/context.md) | the project in one page: goal, rules, firmware internals, patch history, test findings, open ideas |
 | [addons/](addons) | add-ons on top of the patch: [metrics](docs/metrics.md) |
 | [host/bbstat.c](host/bbstat.c) | reads the metrics on Linux (the Brick) |
 | `tools/` | reading the firmware: `usb_descriptors.py`, `disasm.py`, `refs.py`, `strings.py` (the disassembler needs `pip install capstone`); `metrics_asm.py` assembles the metrics add-on (keystone) |

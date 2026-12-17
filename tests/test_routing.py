@@ -694,6 +694,20 @@ class Screens(unittest.TestCase):
         e.uc.mem_write(entries, struct.pack("<HxxiHxxi", ID_CUE_MODE, mono, 0x18C, 0 if out2 else 1))
         e.uc.mem_write(SETTINGS + 0xE78, struct.pack("<IIBxHH", 0, entries, 2, 2, 0x44))
 
+    def usb_in(self, track):
+        """MAIN's USB In, as the real getter reads it."""
+        e = self.e
+        entries = 0x30030000
+        e.uc.mem_write(entries, struct.pack("<Hxxi", ID_USB_IN, track))
+        e.uc.mem_write(SETTINGS + 0xE78, struct.pack("<IIBxHH", 0, entries, 1, 1, 0x44))
+
+    def test_usb_in_track_meter_is_stereo(self):
+        e = self.e
+        for setting, track, mono, want in ((8, 7, 1, 0), (8, 6, 1, 1), (0, 7, 1, 1), (8, 7, 0, 0), (3, 2, 1, 0)):
+            self.usb_in(setting)
+            e.call(SYM4["rt_meter_mono"], mono, track)
+            self.assertEqual(e.reg("r0"), want, (setting, track, mono))
+
     def page(self, mode, index):
         self.e.w32(PAGE + 0xD26C, mode)
         self.e.w32(PAGE + 0xD270 + 4 * mode, index)
@@ -974,12 +988,12 @@ class RealFirmware(unittest.TestCase):
                          pb.build(self.data, M, ADDONS, "patched", "metrics"))
 
     def test_bcd_device_and_version(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0182)
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0184)
         self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF06 - BASE], b"1.6SU\0")
 
     def test_hooks_replace_what_the_official_file_holds(self):
         hooks = [p for p in RT["patches"] if "asm_old" in p or p["group"] == "Split cue screens"]
-        self.assertEqual(len(hooks), 27)
+        self.assertEqual(len(hooks), 29)
         for p in hooks:
             a = int(p["address"], 16) - BASE
             old = bytes.fromhex(p["old"])

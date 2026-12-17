@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "addons", "routing.json")
 OUT_METRICS = os.path.join(ROOT, "addons", "routing-metrics.json")
 METRICS = os.path.join(ROOT, "addons", "metrics.json")
-BCD_METRICS = "1.83"          # the routing build + 1, as every metrics build
+BCD_METRICS = "1.85"          # the routing build + 1, as every metrics build
 CC = "arm-none-eabi-gcc"
 COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffreestanding",
           "-fno-builtin", "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections",
@@ -30,8 +30,8 @@ COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", 
 M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_hook"])
 M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
-VERSION = "0.4.3"
-BCD = "1.82"
+VERSION = "0.4.4"
+BCD = "1.84"
 ID_CUEB, ID_CUE_MODE, ID_USB, ID_USB_TYPE, ID_USB_IN = 0x1D9, 0x1DA, 0x1DB, 0x1DC, 0x1DD
 ROWS = 0x0814AE70           # MAIN's settings rows (u16 ids, zero-terminated)
 SENDS = 0x0814B7E8          # the MIXER sends page's index -> setting id table
@@ -146,6 +146,14 @@ def addon(m7, m4, built_with):
          "what": "USB Rcv, its port: while USB In is on, the USB playback goes to the USB return's own "
                  "buffers (port 0's two pointers in the routine's copy of the table swapped), so no input "
                  "port is written over."},
+        {"group": "USB In", "address": "0x0812c768", "old": "00f06ffe",
+         "new": h(bl(0x0812C768, s4["rt_meter_mixer_hook"])),
+         "asm_old": "bl #0x812d44a", "asm_new": "bl #%#x" % s4["rt_meter_mixer_hook"],
+         "what": "MIXER page, a track's meter set to mono or stereo from its Source: the USB In track's is stereo."},
+        {"group": "USB In", "address": "0x08132f5e", "old": "0ef0fefa",
+         "new": h(bl(0x08132F5E, s4["rt_meter_track_hook"])),
+         "asm_old": "bl #0x814155e", "asm_new": "bl #%#x" % s4["rt_meter_track_hook"],
+         "what": "TRACK page, the track's meter set to mono or stereo from its Source: the USB In track's is stereo."},
         {"group": "Split cue", "address": "0x0804c37c", "old": "05f086fb",
          "new": h(bl(0x0804C37C, s["rt_route_hook"])),
          "asm_old": "bl #0x8051a8c", "asm_new": "bl #%#x" % s["rt_route_hook"],
@@ -210,10 +218,10 @@ def addon(m7, m4, built_with):
          "asm_old": "mov.w sb, #0", "asm_new": "bl #%#x" % s4["rt_arrow_hook"],
          "what": "MIXER strip refresh, after the arrows for FX1, FX2, CUE, OUT2 and OUT3 are set from the "
                  "track's settings: arrow 6, unused on stock, is set the same way from CUE2, shown in Mono."},
-        {"group": "Version", "address": "0x0807623c", "old": "6001", "new": "8201",
-         "what": "Device release (bcdDevice) 1.60 -> 1.82: routing 0.4.3 (0.2.0-0.4.2 were 1.70-1.81). Removing the add-on gives 1.60 back."},
-        {"group": "Version", "address": "0x080dff00", "old": "312e352e33750000", "new": "312e36535500" "0000",
-         "what": "The version the screens show, the patch's \"1.5.3u\", becomes \"1.6SU\"."},
+        {"group": "Version", "address": "0x0807623c", "old": "6201", "new": "8401",
+         "what": "Device release (bcdDevice) 1.62 -> 1.84: routing 0.4.4 on patch 1.1.5 (0.2.0-0.4.3 were 1.70-1.83, on 1.1.4). Removing the add-on gives 1.62 back."},
+        {"group": "Version", "address": "0x080dff00", "old": "312e352e34750000", "new": "312e36535500" "0000",
+         "what": "The version the screens show, the patch's \"1.5.4u\", becomes \"1.6SU\"."},
         {"group": "Split cue screens", "address": "0x0814af94", "old": "997e1208",
          "new": h(struct.pack("<I", s4["rt_knob_event"] | 1)),
          "what": "The knob widgets' vtable, event handler: rt_knob_event runs the official 0x08127e98, then "
@@ -239,7 +247,7 @@ def addon(m7, m4, built_with):
         "name": "routing",
         "version": VERSION,
         "title": "Routing: split cue",
-        "needs": {"patch": "bluebox USB latency patch", "version": "1.1.4"},
+        "needs": {"patch": "bluebox USB latency patch", "version": "1.1.5"},
         "shows": "1.6SU",
         "bcdDevice": BCD,
         "built_with": built_with,
@@ -264,7 +272,7 @@ def with_metrics(routing):
     a["description"] = routing["description"] + " With the metrics add-on (%s) for BrickIO Probe." % metrics["version"]
     major, minor = BCD_METRICS.split(".")
     a["patches"] = [dict(p, new="%s%02d" % (minor, int(major)),            # BCD, little-endian: 1.81 -> 81 01
-                         what="Device release (bcdDevice) 1.60 -> %s: routing %s with metrics." % (BCD_METRICS, VERSION))
+                         what="Device release (bcdDevice) 1.62 -> %s: routing %s with metrics." % (BCD_METRICS, VERSION))
                     if p["address"] == "0x0807623c" else p for p in routing["patches"]]
     a["patches"] += [p for p in metrics["patches"] if p["address"] != "0x0807623c"]
     spans = sorted((int(p["address"], 16), int(p["address"], 16) + len(bytes.fromhex(p["new"])), p["address"])

@@ -1,7 +1,7 @@
 # The metrics add-on
 
 Counters inside the bluebox, read by the host over USB while audio runs. It's an **add-on**: it goes on
-top of the patch (1.1.4) and comes off again, leaving the patched file byte for byte.
+top of the patch (1.1.5) and comes off again, leaving the patched file byte for byte.
 
 | | |
 |---|---|
@@ -9,13 +9,13 @@ top of the patch (1.1.4) and comes off again, leaving the patched file byte for 
 | Source | [tools/metrics_asm.py](../tools/metrics_asm.py) (assembles the routines; needs keystone) |
 | Tests | [tests/test_addons.py](../tests/test_addons.py): every routine run on an emulated Cortex-M |
 | Host tool | [host/bbstat.c](../host/bbstat.c) |
-| `bcdDevice` | 1.61 with the add-on, 1.60 without |
+| `bcdDevice` | 1.63 with the add-on, 1.62 without |
 
 ## Putting it on and taking it off
 
 ```bash
 python3 patch_bluebox.py BLUEBOX.BIN --addon metrics -o metrics/BLUEBOX.BIN    # official or patched -> + metrics
-python3 patch_bluebox.py metrics/BLUEBOX.BIN -o patched/BLUEBOX.BIN            # take it off: patch 1.1.4 again
+python3 patch_bluebox.py metrics/BLUEBOX.BIN -o patched/BLUEBOX.BIN            # take it off: patch 1.1.5 again
 python3 patch_bluebox.py metrics/BLUEBOX.BIN --restore -o official/BLUEBOX.BIN # all the way back
 ```
 

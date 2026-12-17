@@ -1,8 +1,8 @@
 # Routing add-on: how it hooks the audio engine
 
 The routing add-on (`addons/routing.json`, built from `src/rt_m7.c` and `src/rt_m4.c` by
-`tools/routing_build.py`) goes on top of latency patch 1.1.4. Version 0.4.3 has **split cue** (the audio
-path, 0.1.0, and the screens to set it, 0.2.x) the **USB send bus** (0.3.0) and **USB In**, the USB return as a track's input (0.4.0). It reports `bcdDevice` 1.82 and
+`tools/routing_build.py`) goes on top of latency patch 1.1.5 (1.1.4 up to routing 0.4.3). Version 0.4.4 has **split cue** (the audio
+path, 0.1.0, and the screens to set it, 0.2.x) the **USB send bus** (0.3.0) and **USB In**, the USB return as a track's input (0.4.0). It reports `bcdDevice` 1.84 and
 shows **1.6SU**.
 
 Addresses are flash addresses in the official desktop 1.5.2 `BLUEBOX.BIN` (the file's first byte is at
@@ -45,13 +45,14 @@ from the strip's own CUE records every block.
 
 | Site | Was | Now |
 |---|---|---|
+| `0x0812c768` (MIXER), `0x08132f5e` (TRACK) | `bl 0x0812d44a` / `bl 0x0814155e` (a track's meter: mono or stereo, from its Source) | `rt_meter_mono`: the USB In track's meter is stereo (0.4.4) |
 | `0x0804c37c` (engine loop, `bl 0x08051a8c`: routes each event from the screens core) | `bl 0x08051a8c` | `bl rt_route_hook`: the routing code sees every event before it is queued, then the router runs. A node's queue (`0x0804e1e8`) holds 64 events and drops the rest silently, and a project load sends more than that, so from 0.4.3 the routing settings no longer depend on the queue (a saved USB In did nothing after power-on until it was changed) |
 | `0x0804fd96` (mixer, after the strip loop) | `movs r1, #0xd; mov r0, r7` | `bl rt_mix_hook`: reads the mixer's and the global queue for `0x1d9`/`0x1da`, clears the CUE B bus, adds every strip with an input into it (in Mono only), then does the two instructions |
 | `0x08051f74` (final stage, phones right) | `bl 0x08055c5c` (copy) | `bl rt_phones_hook`: the copy, then in Mono rewrites both phones channels. The CUE B bus is used once: a block the mixer didn't refill gives silence, not a repeat |
 | `0x0804f9a6` (channel strip, level for the screens) | `vldr s1, [r4, #0x30]` | `bl rt_level_hook`: when the MIXER page shows CUE B (mixer `+0xe6c` = `0x1d9`), the track's CUE B value; the page's faders are drawn from this level, so without it CUE B's faders didn't move |
 | `0x0806aa00` (output node vtable, process) | `0x0804e21d` | `rt_out`: notes the node's address (phones level, Phones Src), then the official process |
-| `0x0807623c` | `bcdDevice` 1.60 | 1.82 (0.2.0-0.4.2 were 1.70-1.81) |
-| `0x080dff00` | "1.5.3u" | "1.6SU" (0.2.3-0.3.0: "1.5.4r") |
+| `0x0807623c` | `bcdDevice` 1.62 | 1.84 (0.2.0-0.4.3 were 1.70-1.83, on patch 1.1.4) |
+| `0x080dff00` | "1.5.4u" | "1.6SU" (0.2.3-0.3.0: "1.5.4r") |
 
 The code is at `0x080d0000` (under 1 KB, room to `0x080d4000`), clear of the patch's routines
 (`0x080dfa00`–`0x080dffff`). Its state is at `0x2404c400`–`0x2404d000` (0.2.x-0.3.x: to `0x2404cc00`), above the metrics add-on's

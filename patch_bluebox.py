@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lower USB audio latency on the 1010music bluebox desktop, firmware 1.5.2 (shows 1.5.3u once patched).
+"""Lower USB audio latency on the 1010music bluebox desktop, firmware 1.5.2 (shows 1.5.4u once patched).
 
 Unofficial; not made, endorsed or supported by 1010music. Keep your original BLUEBOX.BIN.
 

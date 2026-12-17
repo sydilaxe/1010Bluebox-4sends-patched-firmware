@@ -328,3 +328,47 @@ TRACK_ID_HOOK(rt_track_id_r2, rt_track_cue_id, r2, "r0, r1, r3, r4")
 TRACK_ID_HOOK(rt_track_out3_r3, rt_track_out3_id, r3, "r0, r1, r2, r4")
 TRACK_ID_HOOK(rt_track_out3_r1, rt_track_out3_id, r1, "r0, r2, r3, r4")
 TRACK_ID_HOOK(rt_track_out3_r2, rt_track_out3_id, r2, "r0, r1, r3, r4")
+
+/* Meters: the screens draw a track's meter in mono or stereo from its Source (mono for In L / In R).
+ * The USB In track plays the USB return in stereo whatever its Source says, so its meter is stereo. */
+unsigned rt_meter_mono(unsigned mono, unsigned track)
+{
+    const uint16_t ch = CH_MAIN, id = ID_USB_IN;
+    int v = 0;
+    if (!mono)
+        return 0;
+    get_setting(SETTINGS, &ch, &id, &v);
+    return v > 0 && (unsigned)v == track + 1 ? 0u : mono;
+}
+
+/* MIXER page, at 0x0812c768, in place of "bl 0x0812d44a" (r0 the strip, r1 mono, r4 -> the track). */
+__attribute__((naked)) void rt_meter_mixer_hook(void)
+{
+    __asm volatile(
+        "push {r0, lr}\n"
+        "mov r0, r1\n"
+        "ldrh r1, [r4]\n"
+        "bl rt_meter_mono\n"
+        "mov r1, r0\n"
+        "pop {r0, lr}\n"
+        "ldr r12, =0x0812d44b\n"
+        "bx r12\n"
+        ".ltorg\n");
+}
+
+/* TRACK page, at 0x08132f5e, in place of "bl 0x0814155e" (r0 the meter, r1 mono, r4 the page, whose
+ * +0xbc9c is the track). */
+__attribute__((naked)) void rt_meter_track_hook(void)
+{
+    __asm volatile(
+        "push {r0, lr}\n"
+        "mov r0, r1\n"
+        "add r1, r4, #0xbc00\n"
+        "ldrh r1, [r1, #0x9c]\n"
+        "bl rt_meter_mono\n"
+        "mov r1, r0\n"
+        "pop {r0, lr}\n"
+        "ldr r12, =0x0814155f\n"
+        "bx r12\n"
+        ".ltorg\n");
+}
