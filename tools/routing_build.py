@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "addons", "routing.json")
 OUT_METRICS = os.path.join(ROOT, "addons", "routing-metrics.json")
 METRICS = os.path.join(ROOT, "addons", "metrics.json")
-BCD_METRICS = "1.87"          # the routing build + 1, as every metrics build
+BCD_METRICS = "1.91"          # the routing build + 1, as every metrics build
 CC = "arm-none-eabi-gcc"
 COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffreestanding",
           "-fno-builtin", "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections",
@@ -30,8 +30,8 @@ COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", 
 M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_hook"])
 M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
-VERSION = "0.4.5"
-BCD = "1.86"
+VERSION = "0.4.7"
+BCD = "1.90"
 ID_CUEB, ID_CUE_MODE, ID_USB, ID_USB_TYPE, ID_USB_IN = 0x1D9, 0x1DA, 0x1DB, 0x1DC, 0x1DD
 ROWS = 0x0814AE70           # MAIN's settings rows (u16 ids, zero-terminated)
 SENDS = 0x0814B7E8          # the MIXER sends page's index -> setting id table
@@ -47,6 +47,12 @@ def bl(at, to):
     hi = 0xF000 | (s << 10) | ((off >> 12) & 0x3FF)
     lo = 0xD000 | (j1 << 13) | (j2 << 11) | ((off >> 1) & 0x7FF)
     return struct.pack("<HH", hi, lo)
+
+
+def b_w(at, to):
+    """Thumb-2 B.W (T4) from at to to, as 4 bytes: BL's encoding with bit 14 of the second half clear."""
+    hi, lo = struct.unpack("<HH", bl(at, to))
+    return struct.pack("<HH", hi, lo & ~0x4000)
 
 
 def bcond(at, to, cond):
@@ -162,6 +168,26 @@ def addon(m7, m4, built_with):
          "new": h(bl(0x08133184, s4["rt_meter_track_hook"])),
          "asm_old": "bl #0x814155e", "asm_new": "bl #%#x" % s4["rt_meter_track_hook"],
          "what": "TRACK page, the same for a track whose Source is None (mono from setting 0x16d): the USB In track's is stereo."},
+        {"group": "USB In", "address": "0x081248f8", "old": "fbf79cfc",
+         "new": h(bl(0x081248F8, s4["rt_rec_source"])),
+         "asm_old": "bl #0x8120234", "asm_new": "bl #%#x" % s4["rt_rec_source"],
+         "what": "Recording starts, a rec-enabled track's Source (None: no file; In L / In R: mono): the USB In "
+                 "track records in stereo whatever its Source, Source None included."},
+        {"group": "USB clock", "address": "0x08065d16", "old": "7af01df9",
+         "new": h(bl(0x08065D16, s["rt_fb_integ_hook"])),
+         "asm_old": "bl #0x80dff54", "asm_new": "bl #%#x" % s["rt_fb_integ_hook"],
+         "what": "The feedback window's end, the integrator update (patch 1.1.2's call): as 0x080dff54, and also leaves "
+                 "the integrator as it was for a window in which the playback ring ran under a packet or the engine "
+                 "played silence (rt_mix notes it each block). A stall on the host (tens of ms of lost packets) no "
+                 "longer winds the integrator up, so the ring settles in seconds after it, not 20 s and more."},
+        {"group": "USB In", "address": "0x08136094", "old": "0a4b1b68",
+         "new": h(b_w(0x08136094, s4["rt_def_count"])),
+         "asm_old": "ldr r3, [pc, #0x28]; ldr r3, [r3]", "asm_new": "b.w #%#x" % s4["rt_def_count"],
+         "what": "A setting's list length (definitions table +0xc): for USB In, Chan Count + 1 (OFF and the project's tracks)."},
+        {"group": "USB In", "address": "0x081360f4", "old": "0e4b1b68",
+         "new": h(b_w(0x081360F4, s4["rt_def_max"])),
+         "asm_old": "ldr r3, [pc, #0x38]; ldr r3, [r3]", "asm_new": "b.w #%#x" % s4["rt_def_max"],
+         "what": "A setting's last value: for USB In, Chan Count, so the knob stops at the project's last track."},
         {"group": "Split cue", "address": "0x0804c37c", "old": "05f086fb",
          "new": h(bl(0x0804C37C, s["rt_route_hook"])),
          "asm_old": "bl #0x8051a8c", "asm_new": "bl #%#x" % s["rt_route_hook"],
@@ -226,8 +252,8 @@ def addon(m7, m4, built_with):
          "asm_old": "mov.w sb, #0", "asm_new": "bl #%#x" % s4["rt_arrow_hook"],
          "what": "MIXER strip refresh, after the arrows for FX1, FX2, CUE, OUT2 and OUT3 are set from the "
                  "track's settings: arrow 6, unused on stock, is set the same way from CUE2, shown in Mono."},
-        {"group": "Version", "address": "0x0807623c", "old": "6201", "new": "8601",
-         "what": "Device release (bcdDevice) 1.62 -> 1.86: routing 0.4.5 on patch 1.1.5 (0.4.4 was 1.84; 0.2.0-0.4.3 were 1.70-1.83, on 1.1.4). Removing the add-on gives 1.62 back."},
+        {"group": "Version", "address": "0x0807623c", "old": "6201", "new": "9001",
+         "what": "Device release (bcdDevice) 1.62 -> 1.90: routing 0.4.7 on patch 1.1.5 (0.4.4-0.4.6 were 1.84-1.89; 0.2.0-0.4.3 were 1.70-1.83, on 1.1.4). Removing the add-on gives 1.62 back."},
         {"group": "Version", "address": "0x080dff00", "old": "312e352e34750000", "new": "312e36535500" "0000",
          "what": "The version the screens show, the patch's \"1.5.4u\", becomes \"1.6SU\"."},
         {"group": "Split cue screens", "address": "0x0814af94", "old": "997e1208",

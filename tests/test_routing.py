@@ -49,6 +49,8 @@ S_USB_PRE_AT = S_USBB + 0x14
 S_USB = S_USBB + 0x18
 S_UL = S_USB + 0x18 * 12
 S_UR = S_UL + 4 * 64
+S_FB_HOLD = S_UR + 4 * 64 + 9 * 4 + 0x14 + 4 + 2 * 4 * 64
+INTEG, PB_RING, PB_SILENT = 0x24009418, 0x240001D8, 0x24009490
 RET = 0x08000100
 ID_CUEB, ID_CUE_MODE, T_GLOBAL = 0x1D9, 0x1DA, 0x18
 ID_USB, ID_USB_TYPE, ID_USB_IN = 0x1DB, 0x1DC, 0x1DD
@@ -566,6 +568,43 @@ class SplitCue(unittest.TestCase):
     def test_output_node_vtable(self):
         self.assertEqual(struct.unpack_from("<I", self.image, 0x0806AA00 - BASE)[0], SYM["rt_out"] | 1)
 
+    def integ_step(self, free, err=80, integ=5):
+        """The clock loop's integrator step as the USB IRQ calls it (0x08065d16): r1 free frames,
+        r6 the error; r3 comes back as the new value, r4 at the integrator."""
+        e = self.e
+        e.w32(INTEG, integ)
+        e.reg("r1", free)
+        e.reg("r6", err)
+        e.call(SYM["rt_fb_integ_hook"])
+        self.assertEqual(e.reg("r4"), INTEG)
+        self.assertEqual(e.reg("r1"), free, "r1 kept")
+        return e.reg("r3") - (1 << 32) if e.reg("r3") >> 31 else e.reg("r3")
+
+    def test_clock_loop_skips_windows_that_ran_short(self):
+        e = self.e
+        self.assertEqual(self.integ_step(200), 5, "ring not too empty: as 1.1.2, no step")
+        self.assertEqual(self.integ_step(400), -5, "more than 352 free: steps")
+        e.w32(STATE + S_FB_HOLD, 0)
+        self.block()                                     # USB playback fine: nothing held
+        self.assertEqual(self.integ_step(200), 5)
+        e.w32(PB_SILENT, 1)                              # the bluebox played silence this window
+        self.block()
+        e.w32(PB_SILENT, 0)
+        self.assertEqual(e.r32(STATE + S_FB_HOLD), 1)
+        self.assertEqual(self.integ_step(200), -5, "held: the window doesn't count")
+        self.assertEqual(e.r32(STATE + S_FB_HOLD), 0, "cleared for the next window")
+        self.assertEqual(self.integ_step(200), 5)
+        ring = 0x24070000                                # a playback ring 0x900 bytes, 6 a frame
+        e.uc.mem_write(ring, struct.pack("<IIIIII", 0, 0x900, 6, 0, 0x60, 0))
+        e.w32(PB_RING, ring)
+        self.block()                                     # 16 frames in the ring: ran short
+        self.assertEqual(e.r32(STATE + S_FB_HOLD), 1)
+        self.integ_step(200)
+        e.w32(ring + 0x10, 144 * 6)
+        self.block()                                     # 144 frames: fine
+        self.assertEqual(e.r32(STATE + S_FB_HOLD), 0)
+        e.w32(PB_RING, 0)
+
 # the M4's own objects, where the firmware has them (RAM at 0x30000000)
 DEFS_PTR = 0x3001EB30       # -> the settings definitions table, 0x1c bytes per id
 SETTINGS = 0x300173D0       # settings: track sets at +0xc08 + track * 0x30, MAIN's at +0xe78
@@ -700,6 +739,38 @@ class Screens(unittest.TestCase):
         entries = 0x30030000
         e.uc.mem_write(entries, struct.pack("<Hxxi", ID_USB_IN, track))
         e.uc.mem_write(SETTINGS + 0xE78, struct.pack("<IIBxHH", 0, entries, 1, 1, 0x44))
+
+    def test_usb_in_list_follows_chan_count(self):
+        e = self.e
+        e.w32(DEFS_PTR, TABLE)
+        for i, kind, count, mx in ((ID_USB_IN, 5, 13, 0), (ID_CUE_MODE, 5, 2, 0), (0x117, 3, 0, 5), (0x113, 3, 0, 12)):
+            e.uc.mem_write(TABLE + i * 0x1C, struct.pack("<HBxIIIiiI", i, kind, 0, 0, count, 0, mx, 0))
+        count = lambda i: (e.call(SYM4["rt_def_count"], i), e.reg("r0"))[1]  # noqa: E731
+        top = lambda i: (e.call(SYM4["rt_def_max"], i), e.reg("r0"))[1]  # noqa: E731
+        self.assertEqual((count(ID_USB_IN), top(ID_USB_IN)), (13, 12), "no Chan Count set: 1-12")
+        entries = 0x30030000
+        e.uc.mem_write(entries, struct.pack("<Hxxi", 0x113, 8))
+        e.uc.mem_write(SETTINGS + 0xE78, struct.pack("<IIBxHH", 0, entries, 1, 1, 0x44))
+        self.assertEqual((count(ID_USB_IN), top(ID_USB_IN)), (9, 8), "8 tracks: OFF, 1-8")
+        self.assertEqual((count(ID_CUE_MODE), top(ID_CUE_MODE)), (2, 1), "other lists as stock")
+        self.assertEqual(top(0x117), 5, "a number: its maximum")
+        self.assertEqual(count(0x150), 0, "no definition")
+        self.assertEqual(count(0x20B), 0, "past the table")
+
+    def test_usb_in_track_records_in_stereo(self):
+        e = self.e
+        track_set = lambda t: SETTINGS + 0xC08 + t * 0x30  # noqa: E731
+        for t, src in ((7, 0), (6, 0), (2, 2)):          # track 8 None, 7 None, 3 In 1 L
+            entries = 0x30031000 + t * 0x100
+            e.uc.mem_write(entries, struct.pack("<Hxxi", 0x112, src))
+            e.uc.mem_write(track_set(t), struct.pack("<IIBxHH", 0, entries, 1, 1, 0x44))
+        rec = lambda t, i=0x112: (e.call(SYM4["rt_rec_source"], track_set(t), i), e.reg("r0"))[1]  # noqa: E731
+        self.assertEqual((rec(7), rec(6), rec(2)), (0, 0, 2), "USB In OFF: the Source as set")
+        self.usb_in(8)
+        self.assertEqual((rec(7), rec(6), rec(2)), (1, 0, 2), "USB In 8: track 8 records as a stereo input")
+        self.usb_in(3)
+        self.assertEqual((rec(7), rec(2)), (0, 1), "In 1 L on the USB In track: stereo too")
+        self.assertEqual(rec(2, 0x163), 0, "other settings as stock")
 
     def test_usb_in_track_meter_is_stereo(self):
         e = self.e
@@ -988,16 +1059,19 @@ class RealFirmware(unittest.TestCase):
                          pb.build(self.data, M, ADDONS, "patched", "metrics"))
 
     def test_bcd_device_and_version(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0186)
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x0807623C - BASE)[0], 0x0190)
         self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF06 - BASE], b"1.6SU\0")
 
     def test_hooks_replace_what_the_official_file_holds(self):
         hooks = [p for p in RT["patches"] if "asm_old" in p or p["group"] == "Split cue screens"]
-        self.assertEqual(len(hooks), 31)
+        self.assertEqual(len(hooks), 35)
+        patched = pb.build(self.data, M, ADDONS, "patched")
         for p in hooks:
             a = int(p["address"], 16) - BASE
             old = bytes.fromhex(p["old"])
-            self.assertEqual(self.data[a:a + len(old)], old, p["address"])
+            # the patch's own call at 0x08065d16 (1.1.2): the official file's bytes are under it
+            self.assertEqual((patched if p["address"] == "0x08065d16" else self.data)[a:a + len(old)], old,
+                             p["address"])
 
     def test_main_rows(self):
         rows = struct.unpack_from("<68H", self.out, 0x0814AE70 - BASE)
