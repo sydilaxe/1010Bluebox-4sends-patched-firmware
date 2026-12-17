@@ -1,13 +1,13 @@
 {
   "name": "routing-metrics",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "title": "Routing: split cue + metrics 1.0.2",
   "needs": {
     "patch": "bluebox USB latency patch",
     "version": "1.1.5"
   },
   "shows": "1.6SU",
-  "bcdDevice": "1.85",
+  "bcdDevice": "1.87",
   "built_with": "arm-none-eabi-gcc 13.2.1",
   "description": "Split cue: CUE Mode Mono (MAIN -> B) makes the PHONES jack two mono sends, the CUE bus on the left and a new per-track CUE B send on the right, like OUT 2 Mode Mono. On the MIXER sends page, press CUE twice for CUE2; on the TRACK page, tap the CUE knob. Both save with the project. Layout and hooks: docs/routing.md. With the metrics add-on (1.0.2) for BrickIO Probe.",
   "patches": [
@@ -133,6 +133,24 @@
       "asm_old": "bl #0x814155e",
       "asm_new": "bl #0x80d401c",
       "what": "TRACK page, the track's meter set to mono or stereo from its Source: the USB In track's is stereo."
+    },
+    {
+      "group": "USB In",
+      "address": "0x0812c8fe",
+      "old": "00f0a4fd",
+      "new": "a7f77ffb",
+      "asm_old": "bl #0x812d44a",
+      "asm_new": "bl #0x80d4000",
+      "what": "MIXER page, the same for a track whose Source is None (mono from setting 0x16d): the USB In track's is stereo."
+    },
+    {
+      "group": "USB In",
+      "address": "0x08133184",
+      "old": "0ef0ebf9",
+      "new": "a0f74aff",
+      "asm_old": "bl #0x814155e",
+      "asm_new": "bl #0x80d401c",
+      "what": "TRACK page, the same for a track whose Source is None (mono from setting 0x16d): the USB In track's is stereo."
     },
     {
       "group": "Split cue",
@@ -286,8 +304,8 @@
       "group": "Version",
       "address": "0x0807623c",
       "old": "6201",
-      "new": "8501",
-      "what": "Device release (bcdDevice) 1.62 -> 1.85: routing 0.4.4 with metrics."
+      "new": "8701",
+      "what": "Device release (bcdDevice) 1.62 -> 1.87: routing 0.4.5 with metrics."
     },
     {
       "group": "Version",

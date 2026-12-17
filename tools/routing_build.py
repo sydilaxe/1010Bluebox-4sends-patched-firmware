@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "addons", "routing.json")
 OUT_METRICS = os.path.join(ROOT, "addons", "routing-metrics.json")
 METRICS = os.path.join(ROOT, "addons", "metrics.json")
-BCD_METRICS = "1.85"          # the routing build + 1, as every metrics build
+BCD_METRICS = "1.87"          # the routing build + 1, as every metrics build
 CC = "arm-none-eabi-gcc"
 COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffreestanding",
           "-fno-builtin", "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections",
@@ -30,8 +30,8 @@ COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", 
 M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_hook"])
 M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
-VERSION = "0.4.4"
-BCD = "1.84"
+VERSION = "0.4.5"
+BCD = "1.86"
 ID_CUEB, ID_CUE_MODE, ID_USB, ID_USB_TYPE, ID_USB_IN = 0x1D9, 0x1DA, 0x1DB, 0x1DC, 0x1DD
 ROWS = 0x0814AE70           # MAIN's settings rows (u16 ids, zero-terminated)
 SENDS = 0x0814B7E8          # the MIXER sends page's index -> setting id table
@@ -154,6 +154,14 @@ def addon(m7, m4, built_with):
          "new": h(bl(0x08132F5E, s4["rt_meter_track_hook"])),
          "asm_old": "bl #0x814155e", "asm_new": "bl #%#x" % s4["rt_meter_track_hook"],
          "what": "TRACK page, the track's meter set to mono or stereo from its Source: the USB In track's is stereo."},
+        {"group": "USB In", "address": "0x0812c8fe", "old": "00f0a4fd",
+         "new": h(bl(0x0812C8FE, s4["rt_meter_mixer_hook"])),
+         "asm_old": "bl #0x812d44a", "asm_new": "bl #%#x" % s4["rt_meter_mixer_hook"],
+         "what": "MIXER page, the same for a track whose Source is None (mono from setting 0x16d): the USB In track's is stereo."},
+        {"group": "USB In", "address": "0x08133184", "old": "0ef0ebf9",
+         "new": h(bl(0x08133184, s4["rt_meter_track_hook"])),
+         "asm_old": "bl #0x814155e", "asm_new": "bl #%#x" % s4["rt_meter_track_hook"],
+         "what": "TRACK page, the same for a track whose Source is None (mono from setting 0x16d): the USB In track's is stereo."},
         {"group": "Split cue", "address": "0x0804c37c", "old": "05f086fb",
          "new": h(bl(0x0804C37C, s["rt_route_hook"])),
          "asm_old": "bl #0x8051a8c", "asm_new": "bl #%#x" % s["rt_route_hook"],
@@ -218,8 +226,8 @@ def addon(m7, m4, built_with):
          "asm_old": "mov.w sb, #0", "asm_new": "bl #%#x" % s4["rt_arrow_hook"],
          "what": "MIXER strip refresh, after the arrows for FX1, FX2, CUE, OUT2 and OUT3 are set from the "
                  "track's settings: arrow 6, unused on stock, is set the same way from CUE2, shown in Mono."},
-        {"group": "Version", "address": "0x0807623c", "old": "6201", "new": "8401",
-         "what": "Device release (bcdDevice) 1.62 -> 1.84: routing 0.4.4 on patch 1.1.5 (0.2.0-0.4.3 were 1.70-1.83, on 1.1.4). Removing the add-on gives 1.62 back."},
+        {"group": "Version", "address": "0x0807623c", "old": "6201", "new": "8601",
+         "what": "Device release (bcdDevice) 1.62 -> 1.86: routing 0.4.5 on patch 1.1.5 (0.4.4 was 1.84; 0.2.0-0.4.3 were 1.70-1.83, on 1.1.4). Removing the add-on gives 1.62 back."},
         {"group": "Version", "address": "0x080dff00", "old": "312e352e34750000", "new": "312e36535500" "0000",
          "what": "The version the screens show, the patch's \"1.5.4u\", becomes \"1.6SU\"."},
         {"group": "Split cue screens", "address": "0x0814af94", "old": "997e1208",
