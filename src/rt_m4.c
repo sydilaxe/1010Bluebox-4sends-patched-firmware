@@ -26,6 +26,9 @@
  * USB In (0x1dd, MAIN, OFF / 1-12, "usbintrack", under USB Rcv): the track that hears the USB return
  * (the audio core does the rest).
  *
+ * USB MIDI (0x1de, OFF / ON, "usbmidi"): the bluebox's MIDI port on USB. One of the bluebox's own
+ * settings, not a project's: a row on TOOLS after MIDIStopRcv, kept in settings.tml on the card.
+ *
  * Firmware routines are called at their addresses; docs/routing.md lists them. No state of its own:
  * everything is read from the firmware's settings, the page objects and the knob.
  */
@@ -37,10 +40,12 @@
 #define ID_USB_TYPE 0x1dcu
 #define ID_USB_SEND 0x203u
 #define ID_USB_IN 0x1ddu
+#define ID_USB_MIDI 0x1deu
 #define ID_OUT2_MODE 0x18cu
 #define ID_OUT3 0x15fu
 #define CH_MAIN 0x0cu
 #define SETTINGS ((void *)0x30017798u)
+#define TYPE_SWITCH 4u                /* off / on, as MIDIStopRcv */
 #define TYPE_SEND 8u                  /* CUE's own type: a 0-1000 send level */
 
 #define FW(type, addr) ((type)((addr) | 1u))
@@ -98,6 +103,7 @@ void rt_defs(void *table, unsigned id, unsigned type, const char *label, int min
     def_list(table, ID_USB_TYPE, "USB Bus:", usb_types, 2, "usbmixtype");
     def_list(table, ID_USB_SEND, "USB Send:", usb_sends, 4, "usbsendsrc");  /* stock's, plus BUS */
     def_list(table, ID_USB_IN, "USB In:", usb_in_tracks, 13, "usbintrack");
+    def_value(table, ID_USB_MIDI, TYPE_SWITCH, "USB MIDI:", 0, 1, "usbmidi");
 }
 
 /* At 0x08120b48, the last of a track's defaults (0x173): then CUE B, off. */
@@ -115,6 +121,14 @@ void rt_main_defaults(void *set, unsigned id, int value)
     set_add(set, ID_CUE_MODE, 0);
     set_add(set, ID_USB_TYPE, 1);                 /* Post Fader */
     set_add(set, ID_USB_IN, 0);                   /* OFF */
+}
+
+/* At 0x081210aa, the last of the bluebox's own defaults (USB Rcv, 0x204): then USB MIDI, on. TOOLS lists
+ * this set, settings.tml keeps it, and it is sent to the audio core (target 0x18) once read at start-up. */
+void rt_global_defaults(void *set, unsigned id, int value)
+{
+    set_add(set, id, value);
+    set_add(set, ID_USB_MIDI, 1);
 }
 
 static int cue_mono(void)

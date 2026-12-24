@@ -11,8 +11,8 @@ latency patch from [1010Bluebox-patching-dev](https://github.com/sydilaxe/1010Bl
 - **USB return as an input:** USB becomes its own source in the track input grid, so no analog input
   is taken over.
 
-Split cue and the USB send bus are built as the **routing** add-on (`addons/routing.json`, 0.5.0, on patch 1.2.0; it shows
-**1.6SU**, release 1.92). On MAIN → B set **CUE Mode** to Mono; on the MIXER sends page press **CUE** twice for each track's
+Split cue and the USB send bus are built as the **routing** add-on (`addons/routing.json`, 0.6.0, on patch 1.2.0; it shows
+**1.6SU**, release 1.94). On MAIN → B set **CUE Mode** to Mono; on the MIXER sends page press **CUE** twice for each track's
 **CUE2** (CUE B); on the TRACK page, tap the CUE knob a second time (the first tap selects its row as usual). Both save with the project. 0.2.0 was tried on a bluebox (the audio works); 0.2.1-0.2.5 (faders, TRACK page, version 1.5.4r, CUE2's arrow) are untested.
 
 **USB send (0.3.0, untested):** on MAIN set **USB Send** to BUS and **USB Bus** to Pre or Post Fader. Each
@@ -21,9 +21,15 @@ press OUT3 twice); on the TRACK page the OUT3 knob (USB in Stereo; in Mono tap i
 
     python3 patch_bluebox.py BLUEBOX.BIN --addon routing --output routing/BLUEBOX.BIN
 
-With the metrics add-on too, for BrickIO Probe (release 1.93): `--addon routing-metrics`.
+With the metrics add-on too, for BrickIO Probe (release 1.95): `--addon routing-metrics`.
 
-**On 1.5.5 (0.5.0, untested on a bluebox):** the same features as 0.4.7, moved to 1010music's 1.5.5, so its SD card, USB
+**USB MIDI on/off (0.6.0, untested on a bluebox):** TOOLS has a **USB MIDI** switch, on by default. Off, the bluebox leaves
+its MIDI port out of what it shows the computer, so only USB audio is there; the MIDI jacks still work, and a USB
+controller on the same hub is a separate device that this doesn't touch. It is one of the bluebox's own settings, like Brightness: kept on the card, not in
+the project. A change takes hold about half a second later, once the transport is stopped, and **drops the USB connection
+for a moment**, audio included: stop the audio app first.
+
+**On 1.5.5 (from 0.5.0):** the same features as 0.4.7, moved to 1010music's 1.5.5, so its SD card, USB
 reconnect and engine changes are in. For the official 1.5.2, use routing 0.4.7 (commit `e288eec` of this repository).
 
 How it hooks the firmware: [docs/routing.md](docs/routing.md). **USB In (0.4.1; 0.4.0 put the return on input 1's left channel; 0.4.2 fixes the USB send controls, which had OUT 2 Mode backwards; 0.4.3 makes a saved USB In work after power-on; 0.4.4 moves to patch 1.1.5 and shows the USB In track's meter in stereo, 0.4.5 also when its Source is None; 0.4.6 lists only the project's tracks, from Chan Count; 0.4.7 lets the USB In track record to the SD card, in stereo, also with Source None):** on MAIN set **USB In** to a track number: that track hears the USB return in

@@ -11,6 +11,9 @@
  * its post-fader bus (Post Fader), as USB Bus (0x1dc, on MAIN) says for all tracks. rt_usb_hook copies
  * it to the computer in place of the stock pair. USB stays 2 channels.
  *
+ * USB MIDI (0x1de, one of the bluebox's own settings, TOOLS: global) OFF takes the bluebox's MIDI port off
+ * USB: the computer sees an audio interface only. USB audio and the MIDI jacks are as before.
+ *
  * Hooks (docs/routing.md has the addresses and what each replaces):
  * - rt_mix_hook: in the mixer's process, after the channel-strip loop. Reads this block's events,
  *   then adds every strip into the CUE B bus with its own pre- and post-fader send records, which
@@ -26,7 +29,7 @@
 #include <stdint.h>
 
 #define RT_STATE 0x2404C400u
-#define RT_MAGIC 0x31545234u          /* "4RT1" */
+#define RT_MAGIC 0x32545234u          /* "4RT2": bump when the state's layout changes (RAM outlives a reset) */
 #define ID_CUEB 0x1d9u                /* per track, targets 0-11, the same units as CUE (0x15d) */
 #define ID_USB 0x1dbu                 /* per track, targets 0-11: the USB bus send, the same units */
 #define ID_USB_TYPE 0x1dcu            /* MAIN (target 0x0c) or global: 0 Pre Fader, 1 Post Fader */
@@ -35,9 +38,12 @@
 #define USB_PORT 6u                   /* the input port number the USB return poses as (stock: 0-5) */
 #define SRC_STEREO 3u                 /* a track's source kind: 1 left, 2 right, 3 stereo */               /* USB Send (0x203): 0 MAIN, 1 CUE, 2 OUT2; 3 the USB bus */
 #define ID_CUE_MODE 0x1dau            /* MAIN (target 0x0c) or global (0x18): 0 Stereo, 1 Mono */
+#define ID_USB_MIDI 0x1deu            /* global: 0 OFF, 1 ON */
+#define ID_USB_RCV 0x204u             /* the last setting a project load sends, on MAIN */
 #define T_MAIN 0x0cu
 #define T_GLOBAL 0x18u
 #define EV_PARAM 0x39u
+#define EV_LOAD 0x7bu                 /* global: the screens start loading a project */
 #define TRACKS 12
 #define MAXF 64                       /* frames a block; the engine runs 32 */
 #define PORT_PHONES 0x0fu
@@ -77,6 +83,12 @@ struct rt_state {
     float il[MAXF], ir[MAXF];
     /* the USB clock loop */
     uint32_t fb_hold;             /* this 1.6 s window, playback ran short: don't integrate it */
+    /* USB MIDI: MIDI_OFF, or anything else for on (so the USB interrupt can read midi_off before the
+     * state is set up) */
+    uint32_t midi_want;           /* as set */
+    uint32_t midi_off;            /* as USB has it now */
+    uint32_t param_at;            /* ms tick of the last setting from the screens */
+    uint32_t loading, load_at;    /* a project is loading, since */
 };
 _Static_assert(sizeof(struct send) == 0x18, "send record");
 _Static_assert(sizeof(struct bus) == 0x14, "bus");
@@ -98,6 +110,21 @@ _Static_assert(sizeof(struct rt_state) <= 0xc00, "state fits its RAM");
 #define in_process  FW(unsigned (*)(uint8_t *, void *), 0x0804d368u)
 #define in_bus      FW(struct bus *(*)(void *, unsigned), 0x08053508u)
 #define ring_fill   FW(int (*)(const void *), 0x08066750u)
+
+#define ms_tick     FW(uint32_t (*)(void), 0x0805e1acu)
+#define usb_reconnect FW(void (*)(unsigned), 0x08065548u)
+#define midi_init   FW(int (*)(void *), 0x08066f40u)
+#define usb_configured FW(void (*)(void), 0x08065494u)
+
+#define USB_STARTED (*(volatile uint32_t *)0x24009224u) /* the USB device runs */
+#define USB_MODE    (*(volatile uint32_t *)0x2400921cu) /* 1: audio (and MIDI) */
+#define MIDI_TX_BUSY (*(volatile uint32_t *)0x24009cf0u)
+#define CONFIG_DESC ((uint8_t *)0x240000acu)    /* the configuration descriptor, in RAM */
+#define CONFIG_LEN  291u              /* whole: 5 interfaces */
+#define CONFIG_AUDIO_LEN 191u         /* up to the MIDI function (its IAD, interfaces 3 and 4) */
+#define MIDI_OFF    0x46464f4du       /* "MOFF" */
+#define MIDI_QUIET  500u              /* ms without a setting before USB restarts */
+#define MIDI_LOAD   10000u            /* ms a project load is waited for */
 
 #define PB_RING     (*(void *volatile *)0x240001dcu)  /* the USB playback ring */
 #define PB_SILENT   (*(volatile uint32_t *)0x24009588u) /* engine blocks played silent, this window */
@@ -415,7 +442,108 @@ void rt_phones(const float *src, unsigned n, float *dst, float *const *out)
  * far more than that in one go, so the queue alone can lose ours (USB In stayed OFF after power-on). */
 void rt_route(const struct event *e)
 {
-    rt_event(state(), e);
+    struct rt_state *s = state();
+    rt_event(s, e);
+    if (e->type == EV_LOAD && e->target == T_GLOBAL) {
+        s->loading = 1;
+        s->load_at = ms_tick();
+    } else if (e->type == EV_PARAM) {
+        s->param_at = ms_tick();
+        if (e->id == ID_USB_MIDI && e->target == T_GLOBAL)
+            s->midi_want = e->value ? 0 : MIDI_OFF;
+        else if (e->id == ID_USB_RCV && e->target == T_MAIN)
+            s->loading = 0;
+    }
+}
+
+/* Restarts USB as the firmware's own reconnect does (0x08065548, new in 1.5.5): enters it at 0x0806563a,
+ * past its tests, with the registers and stack it has there. It stops the class and the device, drops
+ * off the bus for 50 ms, feeding the watchdog, and starts again: the computer reads the descriptors
+ * anew. now: the ms tick. */
+__attribute__((naked, noinline)) static void usb_restart(uint32_t now __attribute__((unused)))
+{
+    __asm volatile(
+        "push {r4, r5, r6, r7, lr}\n"
+        "sub sp, #0x14\n"
+        "mov r3, r0\n"
+        "ldr r4, =0x24009224\n"
+        "ldr r5, =0x2400921c\n"
+        "ldr r2, =0x24009218\n"
+        "ldr r7, [r2]\n"
+        "ldr r2, =0x24009208\n"
+        "ldr r1, =0x0806563b\n"
+        "bx r1\n"
+        ".ltorg\n");
+}
+
+/* In the engine's loop, in place of its call to the firmware's reconnect check (idle: the transport is
+ * stopped). A changed USB MIDI setting restarts USB, which holds the engine up for tens of ms: only
+ * while stopped, and only once the screens have been quiet for a while and no project is loading. The
+ * screens' queue holds 256 events and overwrites the oldest, and a load sends more in one go. */
+void rt_usb_service(unsigned idle)
+{
+    struct rt_state *s = state();
+    if (s->midi_want != s->midi_off && idle && USB_STARTED && USB_MODE == 1) {
+        uint32_t now = ms_tick();
+        if (now - s->param_at >= MIDI_QUIET && (!s->loading || now - s->load_at >= MIDI_LOAD)) {
+            s->midi_off = s->midi_want;
+            usb_restart(now);
+            return;
+        }
+    }
+    usb_reconnect(idle);
+}
+
+static int midi_is_off(void)
+{
+    return ((volatile struct rt_state *)RT_STATE)->midi_off == MIDI_OFF;
+}
+
+/* The class's configuration descriptor (its table, three speeds; the USB interrupt): without USB MIDI it
+ * ends before the MIDI function, which is last in it. */
+uint8_t *rt_config_desc(uint16_t *len)
+{
+    int off = midi_is_off();
+    unsigned n = off ? CONFIG_AUDIO_LEN : CONFIG_LEN;
+    CONFIG_DESC[2] = (uint8_t)n;
+    CONFIG_DESC[3] = (uint8_t)(n >> 8);
+    CONFIG_DESC[4] = off ? 3 : 5;
+    *len = (uint16_t)n;
+    return CONFIG_DESC;
+}
+
+/* At 0x080658ee, in the audio class's Init, in place of "bl 0x08066f40" (opens MIDI's endpoints, starts
+ * receiving and marks USB configured): without USB MIDI, only the last. */
+void rt_midi_init(void *dev)
+{
+    if (!midi_is_off()) {
+        midi_init(dev);
+        return;
+    }
+    MIDI_TX_BUSY = 0;
+    usb_configured();
+}
+
+/* At 0x08067084, over the first two instructions of the routine that sends a MIDI message to USB (r0 the
+ * message): without USB MIDI, 1, as when no computer is there; else on as before. */
+__attribute__((naked)) void rt_midi_tx(void)
+{
+    __asm volatile(
+        "ldr r1, =%[off_at]\n"
+        "ldr r1, [r1]\n"
+        "ldr r2, =%[off]\n"
+        "cmp r1, r2\n"
+        "bne 1f\n"
+        "movs r0, #1\n"
+        "bx lr\n"
+        "1:\n"
+        "push {r4, lr}\n"
+        "sub sp, #0x10\n"
+        "ldr r3, =0x08067089\n"
+        "bx r3\n"
+        ".ltorg\n"
+        :
+        : [off_at] "i"(RT_STATE + __builtin_offsetof(struct rt_state, midi_off)), [off] "i"(MIDI_OFF));
 }
 
 /* At 0x0804c4e0, in place of "bl 0x08051c4c" (r0 the graph, r1 the event): rt_route, then the router. */

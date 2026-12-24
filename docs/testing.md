@@ -147,6 +147,8 @@ host's side.
 | 1.65 | 1.5.5u, patch 1.2.0 + metrics add-on 1.1.0 |
 | 1.92 | 1.6SU, routing 0.5.0 on patch 1.2.0 (on the official 1.5.5) |
 | 1.93 | 1.6SU, routing 0.5.0 + metrics add-on 1.1.0 |
+| 1.94 | 1.6SU, routing 0.6.0 (USB MIDI on/off) on patch 1.2.0 |
+| 1.95 | 1.6SU, routing 0.6.0 + metrics add-on 1.1.0 |
 
 Builds you make yourself with other changes keep the number they started from, so still label each
 run with the SHA-256 of the file you flashed.

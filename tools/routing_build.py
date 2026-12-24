@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "addons", "routing.json")
 OUT_METRICS = os.path.join(ROOT, "addons", "routing-metrics.json")
 METRICS = os.path.join(ROOT, "addons", "metrics.json")
-BCD_METRICS = "1.93"          # the routing build + 1, as every metrics build
+BCD_METRICS = "1.95"          # the routing build + 1, as every metrics build
 CC = "arm-none-eabi-gcc"
 COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffreestanding",
           "-fno-builtin", "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections",
@@ -30,8 +30,8 @@ COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", 
 M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_hook"])
 M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
-VERSION = "0.5.0"
-BCD = "1.92"
+VERSION = "0.6.0"
+BCD = "1.94"
 ID_CUEB, ID_CUE_MODE, ID_USB, ID_USB_TYPE, ID_USB_IN = 0x1D9, 0x1DA, 0x1DB, 0x1DC, 0x1DD
 ROWS = 0x0814B548           # MAIN's settings rows (u16 ids, zero-terminated)
 SENDS = 0x0814BEC0          # the MIXER sends page's index -> setting id table
@@ -252,8 +252,30 @@ def addon(m7, m4, built_with):
          "asm_old": "mov.w sb, #0", "asm_new": "bl #%#x" % s4["rt_arrow_hook"],
          "what": "MIXER strip refresh, after the arrows for FX1, FX2, CUE, OUT2 and OUT3 are set from the "
                  "track's settings: arrow 6, unused on stock, is set the same way from CUE2, shown in Mono."},
-        {"group": "Version", "address": "0x08076be4", "old": "6401", "new": "9201",
-         "what": "Device release (bcdDevice) 1.64 -> 1.92: routing 0.5.0 on patch 1.2.0, official 1.5.5 (0.2.0-0.4.7, on official 1.5.2, were 1.70-1.91). Removing the add-on gives 1.64 back."},
+        {"group": "USB MIDI", "address": "0x080410d4", "old": "24f038fa",
+         "new": h(bl(0x080410D4, s["rt_usb_service"])),
+         "asm_old": "bl #0x8065548", "asm_new": "bl #%#x" % s["rt_usb_service"],
+         "what": "Engine loop, the firmware's USB reconnect check: first, a changed USB MIDI setting restarts "
+                 "USB (transport stopped, no project loading), so the computer sees the bluebox with or "
+                 "without its MIDI port; then the check as before."},
+        {"group": "USB MIDI", "address": "0x08076bc8", "old": "c1570608" * 3,
+         "new": h(struct.pack("<I", s["rt_config_desc"] | 1) * 3),
+         "what": "Audio class table, the configuration descriptor for each speed (0x080657c0): with USB MIDI OFF "
+                 "it ends before the MIDI function (191 bytes, 3 interfaces); else as before (291, 5)."},
+        {"group": "USB MIDI", "address": "0x080658ee", "old": "01f027fb",
+         "new": h(bl(0x080658EE, s["rt_midi_init"])),
+         "asm_old": "bl #0x8066f40", "asm_new": "bl #%#x" % s["rt_midi_init"],
+         "what": "Audio class Init, where it opens the MIDI endpoints: not with USB MIDI OFF."},
+        {"group": "USB MIDI", "address": "0x08067084", "old": "10b584b0",
+         "new": h(b_w(0x08067084, s["rt_midi_tx"])),
+         "asm_old": "push {r4, lr}; sub sp, #0x10", "asm_new": "b.w #%#x" % s["rt_midi_tx"],
+         "what": "Sends a MIDI message to USB: with USB MIDI OFF it returns as if no computer were connected."},
+        {"group": "USB MIDI", "address": "0x081210aa", "old": "fff7fafb",
+         "new": h(bl(0x081210AA, s4["rt_global_defaults"])),
+         "asm_old": "bl #0x81208a2", "asm_new": "bl #%#x" % s4["rt_global_defaults"],
+         "what": "The bluebox's own settings (settings.tml, TOOLS), the last default (0x204): then USB MIDI ON."},
+        {"group": "Version", "address": "0x08076be4", "old": "6401", "new": "9401",
+         "what": "Device release (bcdDevice) 1.64 -> 1.94: routing 0.6.0 on patch 1.2.0, official 1.5.5 (0.5.0 was 1.92; 0.2.0-0.4.7, on official 1.5.2, were 1.70-1.91). Removing the add-on gives 1.64 back."},
         {"group": "Version", "address": "0x080dff00", "old": "312e352e35750000", "new": "312e36535500" "0000",
          "what": "The version the screens show, the patch's \"1.5.5u\", becomes \"1.6SU\"."},
         {"group": "Split cue screens", "address": "0x0814b66c", "old": "d1851208",
@@ -288,7 +310,7 @@ def addon(m7, m4, built_with):
         "description": "Split cue: CUE Mode Mono (MAIN -> B) makes the PHONES jack two mono sends, the CUE bus "
                        "on the left and a new per-track CUE B send on the right, like OUT 2 Mode Mono. On the "
                        "MIXER sends page, press CUE twice for CUE2; on the TRACK page, tap the CUE knob. Both save "
-                       "with the project. Layout and hooks: docs/routing.md.",
+                       "with the project. USB MIDI (TOOLS) OFF takes the bluebox's MIDI port off USB. Layout and hooks: docs/routing.md.",
         "patches": patches,
     }
 
