@@ -29,7 +29,7 @@
 #include <stdint.h>
 
 #define RT_STATE 0x2404C400u
-#define RT_MAGIC 0x32545235u          /* "5RT2": bump when the state's layout changes (RAM outlives a reset) */
+#define RT_MAGIC 0x32545237u          /* "7RT2": bump when the state's layout changes (RAM outlives a reset) */
 #define ID_CUEB 0x1d9u                /* per track, targets 0-11, the same units as CUE (0x15d) */
 #define ID_USB 0x1dbu                 /* per track, targets 0-11: the USB bus send, the same units */
 #define ID_USB_TYPE 0x1dcu            /* MAIN (target 0x0c) or global: 0 Pre Fader, 1 Post Fader */
@@ -39,11 +39,9 @@
 #define SRC_STEREO 3u                 /* a track's source kind: 1 left, 2 right, 3 stereo */               /* USB Send (0x203): 0 MAIN, 1 CUE, 2 OUT2; 3 the USB bus */
 #define ID_CUE_MODE 0x1dau            /* MAIN (target 0x0c) or global (0x18): 0 Stereo, 1 Mono */
 #define ID_USB_MIDI 0x1deu            /* global: 0 OFF, 1 ON */
-#define ID_USB_RCV 0x204u             /* the last setting a project load sends, on MAIN */
 #define T_MAIN 0x0cu
 #define T_GLOBAL 0x18u
 #define EV_PARAM 0x39u
-#define EV_LOAD 0x7bu                 /* global: the screens start loading a project */
 #define TRACKS 12
 #define MAXF 64                       /* frames a block; the engine runs 32 */
 #define PORT_PHONES 0x0fu
@@ -86,9 +84,9 @@ struct rt_state {
     /* USB MIDI: MIDI_OFF, or anything else for on (so the USB interrupt can read midi_off before the
      * state is set up) */
     uint32_t midi_want;           /* as set */
-    uint32_t midi_off;            /* as USB has it now */
-    uint32_t param_at;            /* ms tick of the last setting from the screens */
-    uint32_t loading, load_at;    /* a project is loading, since */
+    uint32_t midi_off;            /* as USB has it, fixed at power-on */
+    uint32_t midi_known;          /* the screens have sent the setting since power-on */
+    uint32_t usb_held, held_at;   /* USB runs but stays off the bus until then; since (ms tick) */
     /* USB in step, kept by the USB interrupt (rt_out_packet, rt_in_packet, rt_clock) */
     int32_t owed;                 /* frames playback took that recording hasn't sent yet */
     uint32_t outs, ins;           /* playback packets since the last recording one, and the reverse */
@@ -122,15 +120,15 @@ _Static_assert(sizeof(struct rt_state) <= 0xc00, "state fits its RAM");
 #define midi_init   FW(int (*)(void *), 0x08066f40u)
 #define usb_configured FW(void (*)(void), 0x08065494u)
 
-#define USB_STARTED (*(volatile uint32_t *)0x24009224u) /* the USB device runs */
-#define USB_MODE    (*(volatile uint32_t *)0x2400921cu) /* 1: audio (and MIDI) */
+#define usb_start   FW(int (*)(unsigned), 0x080654c8u)
+#define USB_DCTL    (*(volatile uint32_t *)0x40040804u) /* the USB core's device control */
+#define DCTL_SDIS   2u                /* off the bus: the computer sees nothing plugged in */
 #define MIDI_TX_BUSY (*(volatile uint32_t *)0x24009cf0u)
 #define CONFIG_DESC ((uint8_t *)0x240000acu)    /* the configuration descriptor, in RAM */
 #define CONFIG_LEN  291u              /* whole: 5 interfaces */
 #define CONFIG_AUDIO_LEN 191u         /* up to the MIDI function (its IAD, interfaces 3 and 4) */
 #define MIDI_OFF    0x46464f4du       /* "MOFF" */
-#define MIDI_QUIET  500u              /* ms without a setting before USB restarts */
-#define MIDI_LOAD   10000u            /* ms a project load is waited for */
+#define USB_HOLD    10000u            /* ms the saved setting is waited for at power-on */
 
 #define PB_RING     (*(void *volatile *)0x240001dcu)  /* the USB playback ring */
 #define PB_SILENT   (*(volatile uint32_t *)0x24009588u) /* engine blocks played silent, this window */
@@ -450,54 +448,42 @@ void rt_route(const struct event *e)
 {
     struct rt_state *s = state();
     rt_event(s, e);
-    if (e->type == EV_LOAD && e->target == T_GLOBAL) {
-        s->loading = 1;
-        s->load_at = ms_tick();
-    } else if (e->type == EV_PARAM) {
-        s->param_at = ms_tick();
-        if (e->id == ID_USB_MIDI && e->target == T_GLOBAL)
-            s->midi_want = e->value ? 0 : MIDI_OFF;
-        else if (e->id == ID_USB_RCV && e->target == T_MAIN)
-            s->loading = 0;
+    if (e->type == EV_PARAM && e->id == ID_USB_MIDI && e->target == T_GLOBAL) {
+        s->midi_want = e->value ? 0 : MIDI_OFF;
+        s->midi_known = 1;
     }
 }
 
-/* Restarts USB as the firmware's own reconnect does (0x08065548, new in 1.5.5): enters it at 0x0806563a,
- * past its tests, with the registers and stack it has there. It stops the class and the device, drops
- * off the bus for 50 ms, feeding the watchdog, and starts again: the computer reads the descriptors
- * anew. now: the ms tick. */
-__attribute__((naked, noinline)) static void usb_restart(uint32_t now __attribute__((unused)))
+/* USB MIDI is settled once, at power-on. The computer reads what the bluebox is when it connects, so a
+ * change while running would need USB restarted, which holds the engine up for tens of ms and takes the
+ * audio stream from under the computer, as 0.6.0 and 0.6.1 did. Now USB starts where it always did, before the screens core has read the saved
+ * settings, but stays off the bus until the setting is here. A later change waits for the next power-on. */
+int rt_usb_start(unsigned mode)
 {
-    __asm volatile(
-        "push {r4, r5, r6, r7, lr}\n"
-        "sub sp, #0x14\n"
-        "mov r3, r0\n"
-        "ldr r4, =0x24009224\n"
-        "ldr r5, =0x2400921c\n"
-        "ldr r2, =0x24009218\n"
-        "ldr r7, [r2]\n"
-        "ldr r2, =0x24009208\n"
-        "ldr r1, =0x0806563b\n"
-        "bx r1\n"
-        ".ltorg\n");
+    struct rt_state *s = state();
+    s->midi_want = s->midi_off = s->midi_known = 0;     /* the state's RAM outlives a reset */
+    int r = usb_start(mode);
+    USB_DCTL |= DCTL_SDIS;            /* ms after it connected; a computer waits 100 for a steady connection */
+    s->held_at = ms_tick();
+    s->usb_held = 1;
+    return r;
 }
 
 /* In the engine's loop, in place of its call to the firmware's reconnect check (idle: the transport is
- * stopped). A changed USB MIDI setting restarts USB, which holds the engine up for tens of ms: only
- * while stopped, and only once the screens have been quiet for a while and no project is loading. The
- * screens' queue holds 256 events and overwrites the oldest, and a load sends more in one go. */
+ * stopped): lets USB onto the bus, which takes no time, once the setting is known. */
 void rt_usb_service(unsigned idle)
 {
     struct rt_state *s = state();
-    if (s->midi_want != s->midi_off && idle && USB_STARTED && USB_MODE == 1) {
-        uint32_t now = ms_tick();
-        if (now - s->param_at >= MIDI_QUIET && (!s->loading || now - s->load_at >= MIDI_LOAD)) {
-            s->midi_off = s->midi_want;
-            usb_restart(now);
-            return;
-        }
+    if (!s->usb_held) {
+        usb_reconnect(idle);
+        return;
     }
-    usb_reconnect(idle);
+    if (!s->midi_known && ms_tick() - s->held_at < USB_HOLD)
+        return;
+    s->midi_off = s->midi_want;
+    s->usb_held = 0;
+    __asm volatile("dsb sy");
+    USB_DCTL &= ~DCTL_SDIS;
 }
 
 static int midi_is_off(void)

@@ -11,8 +11,8 @@ latency patch from [1010Bluebox-patching-dev](https://github.com/sydilaxe/1010Bl
 - **USB return as an input:** USB becomes its own source in the track input grid, so no analog input
   is taken over.
 
-Split cue and the USB send bus are built as the **routing** add-on (`addons/routing.json`, 0.6.2, on patch 1.2.0; it shows
-**BENBOXv1**, release 1.98). On MAIN → B set **CUE Mode** to Mono; on the MIXER sends page press **CUE** twice for each track's
+Split cue and the USB send bus are built as the **routing** add-on (`addons/routing.json`, 0.6.4, on patch 1.2.0; it shows
+**BENBOXv1**, release 2.02). On MAIN → B set **CUE Mode** to Mono; on the MIXER sends page press **CUE** twice for each track's
 **CUE2** (CUE B); on the TRACK page, tap the CUE knob a second time (the first tap selects its row as usual). Both save with the project. 0.2.0 was tried on a bluebox (the audio works); 0.2.1-0.2.5 (faders, TRACK page, version 1.5.4r, CUE2's arrow) are untested.
 
 **USB send (0.3.0, untested):** on MAIN set **USB Send** to BUS and **USB Bus** to Pre or Post Fader. Each
@@ -21,13 +21,15 @@ press OUT3 twice); on the TRACK page the OUT3 knob (USB in Stereo; in Mono tap i
 
     python3 patch_bluebox.py BLUEBOX.BIN --addon routing --output routing/BLUEBOX.BIN
 
-With the metrics add-on too, for BrickIO Probe (release 1.99): `--addon routing-metrics`.
+With the metrics add-on too, for BrickIO Probe (release 2.03): `--addon routing-metrics`.
 
-**USB MIDI on/off (0.6.0, untested on a bluebox):** TOOLS has a **USB MIDI** switch, on by default. Off, the bluebox leaves
+**USB MIDI on/off (0.6.0; 0.6.3 is untested on a bluebox):** TOOLS has a **USB MIDI** switch, on by default. Off, the bluebox leaves
 its MIDI port out of what it shows the computer, so only USB audio is there; the MIDI jacks still work, and a USB
 controller on the same hub is a separate device that this doesn't touch. It is one of the bluebox's own settings, like Brightness: kept on the card, not in
-the project. A change takes hold about half a second later, once the transport is stopped, and **drops the USB connection
-for a moment**, audio included: stop the audio app first.
+the project. A change takes effect **the next time the bluebox is powered on** (0.6.3).
+0.6.0 and 0.6.1 applied it once the transport was stopped, by restarting USB, which cut the USB audio for a moment.
+With USB MIDI on, a Start from the computer plays the project, recorded tracks included, and a track that plays its recording
+doesn't pass its input. No bluebox setting was found that ignores Start; MIDIStopRcv is only about Stop.
 
 **USB in step (0.6.2, untested on a bluebox):** the bluebox sends the computer as many frames as it takes from it again, as
 on 1.5.2, refills its playback buffer with silence after a pause, and ignores a one-off wrong clock measurement. Before, on

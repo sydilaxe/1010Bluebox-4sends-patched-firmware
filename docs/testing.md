@@ -153,6 +153,10 @@ host's side.
 | 1.97 | BENBOXv1, routing 0.6.1 + metrics add-on 1.1.0 |
 | 1.98 | BENBOXv1, routing 0.6.2 (recording in step with playback, the ring topped up after a pause) on patch 1.2.0 |
 | 1.99 | BENBOXv1, routing 0.6.2 + metrics add-on 1.1.0 |
+| 2.00 | BENBOXv1, routing 0.6.3 (USB MIDI changes apply at power-on) on patch 1.2.0 |
+| 2.01 | BENBOXv1, routing 0.6.3 + metrics add-on 1.1.0 |
+| 2.02 | BENBOXv1, routing 0.6.4 (0.6.2 and 0.6.3 together) on patch 1.2.0 |
+| 2.03 | BENBOXv1, routing 0.6.4 + metrics add-on 1.1.0 |
 
 Builds you make yourself with other changes keep the number they started from, so still label each
 run with the SHA-256 of the file you flashed.

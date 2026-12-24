@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "addons", "routing.json")
 OUT_METRICS = os.path.join(ROOT, "addons", "routing-metrics.json")
 METRICS = os.path.join(ROOT, "addons", "metrics.json")
-BCD_METRICS = "1.99"          # the routing build + 1, as every metrics build
+BCD_METRICS = "2.03"          # the routing build + 1, as every metrics build
 CC = "arm-none-eabi-gcc"
 COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffreestanding",
           "-fno-builtin", "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections",
@@ -30,8 +30,8 @@ COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", 
 M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_hook"])
 M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
-VERSION = "0.6.2"
-BCD = "1.98"
+VERSION = "0.6.4"
+BCD = "2.02"
 ID_CUEB, ID_CUE_MODE, ID_USB, ID_USB_TYPE, ID_USB_IN = 0x1D9, 0x1DA, 0x1DB, 0x1DC, 0x1DD
 ROWS = 0x0814B548           # MAIN's settings rows (u16 ids, zero-terminated)
 SENDS = 0x0814BEC0          # the MIXER sends page's index -> setting id table
@@ -270,12 +270,17 @@ def addon(m7, m4, built_with):
          "asm_old": "mov.w sb, #0", "asm_new": "bl #%#x" % s4["rt_arrow_hook"],
          "what": "MIXER strip refresh, after the arrows for FX1, FX2, CUE, OUT2 and OUT3 are set from the "
                  "track's settings: arrow 6, unused on stock, is set the same way from CUE2, shown in Mono."},
+        {"group": "USB MIDI", "address": "0x0805de32", "old": "07f049fb",
+         "new": h(bl(0x0805DE32, s["rt_usb_start"])),
+         "asm_old": "bl #0x80654c8", "asm_new": "bl #%#x" % s["rt_usb_start"],
+         "what": "Power-on, USB starts, before the screens core has read the saved settings: starts it as before, "
+                 "but keeps it off the bus until the USB MIDI setting is here."},
         {"group": "USB MIDI", "address": "0x080410d4", "old": "24f038fa",
          "new": h(bl(0x080410D4, s["rt_usb_service"])),
          "asm_old": "bl #0x8065548", "asm_new": "bl #%#x" % s["rt_usb_service"],
-         "what": "Engine loop, the firmware's USB reconnect check: first, a changed USB MIDI setting restarts "
-                 "USB (transport stopped, no project loading), so the computer sees the bluebox with or "
-                 "without its MIDI port; then the check as before."},
+         "what": "Engine loop, the firmware's USB reconnect check: after power-on, lets USB onto the bus once the "
+                 "saved USB MIDI setting is here (or after 10 s), so the computer sees the bluebox with or "
+                 "without its MIDI port; from then on, the check as before."},
         {"group": "USB MIDI", "address": "0x08076bc8", "old": "c1570608" * 3,
          "new": h(struct.pack("<I", s["rt_config_desc"] | 1) * 3),
          "what": "Audio class table, the configuration descriptor for each speed (0x080657c0): with USB MIDI OFF "
@@ -292,8 +297,8 @@ def addon(m7, m4, built_with):
          "new": h(bl(0x081210AA, s4["rt_global_defaults"])),
          "asm_old": "bl #0x81208a2", "asm_new": "bl #%#x" % s4["rt_global_defaults"],
          "what": "The bluebox's own settings (settings.tml, TOOLS), the last default (0x204): then USB MIDI ON."},
-        {"group": "Version", "address": "0x08076be4", "old": "6401", "new": "9801",
-         "what": "Device release (bcdDevice) 1.64 -> 1.98: routing 0.6.2 on patch 1.2.0, official 1.5.5 (0.6.1 was 1.96, 0.6.0 1.94, 0.5.0 1.92; 0.2.0-0.4.7, on official 1.5.2, were 1.70-1.91). Removing the add-on gives 1.64 back."},
+        {"group": "Version", "address": "0x08076be4", "old": "6401", "new": "0202",
+         "what": "Device release (bcdDevice) 1.64 -> 2.02: routing 0.6.4 on patch 1.2.0, official 1.5.5 (0.6.3 was 2.00, 0.6.2 1.98, 0.6.1 1.96, 0.6.0 1.94, 0.5.0 1.92; 0.2.0-0.4.7, on official 1.5.2, were 1.70-1.91). Removing the add-on gives 1.64 back."},
         {"group": "Version", "address": "0x080dff00", "old": "312e352e35750000", "new": "42454e424f587631",  # ends at the gap's next zero
          "what": "The version the screens show, the patch's \"1.5.5u\", becomes \"BENBOXv1\" (0.3.1-0.6.0: \"1.6SU\")."},
         {"group": "Split cue screens", "address": "0x0814b66c", "old": "d1851208",
