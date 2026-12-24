@@ -29,7 +29,7 @@
 #include <stdint.h>
 
 #define RT_STATE 0x2404C400u
-#define RT_MAGIC 0x32545234u          /* "4RT2": bump when the state's layout changes (RAM outlives a reset) */
+#define RT_MAGIC 0x32545235u          /* "5RT2": bump when the state's layout changes (RAM outlives a reset) */
 #define ID_CUEB 0x1d9u                /* per track, targets 0-11, the same units as CUE (0x15d) */
 #define ID_USB 0x1dbu                 /* per track, targets 0-11: the USB bus send, the same units */
 #define ID_USB_TYPE 0x1dcu            /* MAIN (target 0x0c) or global: 0 Pre Fader, 1 Post Fader */
@@ -89,6 +89,12 @@ struct rt_state {
     uint32_t midi_off;            /* as USB has it now */
     uint32_t param_at;            /* ms tick of the last setting from the screens */
     uint32_t loading, load_at;    /* a project is loading, since */
+    /* USB in step, kept by the USB interrupt (rt_out_packet, rt_in_packet, rt_clock) */
+    int32_t owed;                 /* frames playback took that recording hasn't sent yet */
+    uint32_t outs, ins;           /* playback packets since the last recording one, and the reverse */
+    int32_t both;                 /* what both rings hold together, smoothed, frames * 256 */
+    uint32_t steer;               /* recording packets since the last look at it */
+    int32_t clk, clk_odd;         /* the clock measurement last used, and one set aside */
 };
 _Static_assert(sizeof(struct send) == 0x18, "send record");
 _Static_assert(sizeof(struct bus) == 0x14, "bus");
@@ -599,6 +605,148 @@ __attribute__((naked)) void rt_fb_integ_hook(void)
         ".ltorg\n"
         :
         : [hold] "i"(RT_STATE + __builtin_offsetof(struct rt_state, fb_hold)));
+}
+
+/* USB in step (0.6.2). The computer plays one frame for each it records, so what it holds ready to play
+ * shrinks whenever the bluebox takes more than it sends. The official 1.5.2 answered a 49-frame playback
+ * packet with a 49-frame recording packet (47 likewise); 1.5.5 steers recording by its own ring only, and
+ * every correction of the playback clock came out of the computer's reserve. Here:
+ * - rt_out_packet counts the frames playback took beyond 48 a packet, and rt_in_packet gives them back in
+ *   the recording packets, a frame each;
+ * - what one ring gains the other then loses, so the slow steering goes by both rings together;
+ * - a playback ring that ran dry (the computer paused) is topped up with silence, not from the computer;
+ * - a clock measurement far off (a lost USB frame interrupt reads as +30 Hz) counts only if it repeats.
+ * All three run in the USB interrupt, and leave the official behaviour alone until the state exists. */
+#define CAP_RING    (*(uint8_t *volatile *)0x240001e0u)
+#define PACKET      48                /* frames */
+#define FRAME       6                 /* bytes */
+#define RATE_GONE   8u                /* packets one way with none the other: that stream isn't running */
+#define RATE_OWED   96                /* the most kept to give back */
+#define RATE_LO     ((248 - 24) * 256)     /* both rings together, frames * 256: 144 + 96, and half a block */
+#define RATE_HI     ((248 + 24) * 256)
+#define RATE_EVERY  16u               /* packets for each frame of steering, as the official one */
+#define PB_DRY      32                /* frames: one engine block */
+#define PB_REFILL   120               /* before the packet that ends the pause: 168 after it, 144 on average */
+#define CLK_48K     98304             /* 48 kHz in the feedback's units, 0.488 Hz */
+#define CLK_NEAR    31                /* 15 Hz: half of what one lost interrupt adds */
+
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+static int near(int a, int b) { return a - b <= CLK_NEAR && b - a <= CLK_NEAR; }
+
+/* A playback packet of len bytes, before it is copied into ring. Returns the ring's write index. */
+uint32_t rt_out_packet(unsigned len, uint8_t *ring)
+{
+    struct rt_state *s = (struct rt_state *)RT_STATE;
+    uint32_t w = *(uint32_t *)(ring + 0x10);
+    if (s->magic != RT_MAGIC || !len)
+        return w;
+    s->ins = 0;
+    if (s->outs < RATE_GONE) {
+        s->outs++;
+        int d = (int)len / FRAME - PACKET;
+        if (d >= -1 && d <= 1)
+            s->owed = clampi(s->owed + d, -RATE_OWED, RATE_OWED);
+    } else {                          /* nobody is recording: nothing to give back later */
+        s->owed = 0;
+        s->both = 0;
+    }
+    int have = ring_fill(ring);
+    if (have < PB_DRY) {
+        uint8_t *buf = *(uint8_t **)ring;
+        uint32_t size = *(uint32_t *)(ring + 4);
+        for (int k = (PB_REFILL - have) * FRAME; k > 0; k--) {
+            buf[w] = 0;
+            if (++w == size)
+                w = 0;
+        }
+        __asm volatile("dsb sy");
+        *(uint32_t *)(ring + 0x10) = w;
+    }
+    return w;
+}
+
+/* A recording packet: official = the size (bytes) the 1.5.5 steering chose, have = the bytes in the ring.
+ * Returns the size to send; the caller sends less if the ring holds less. */
+unsigned rt_in_packet(unsigned official, unsigned have)
+{
+    struct rt_state *s = (struct rt_state *)RT_STATE;
+    if (s->magic != RT_MAGIC)
+        return official;
+    s->outs = 0;
+    const void *play = PB_RING;
+    if (s->ins >= RATE_GONE || !play) {     /* nothing playing: the official steering */
+        s->owed = 0;
+        s->both = 0;
+        return official;
+    }
+    s->ins++;
+    int frames = (int)have / FRAME;
+    int both = (ring_fill(play) + frames) * 256;
+    s->both = s->both ? s->both + ((both - s->both) >> 6) : both;
+    if (++s->steer >= RATE_EVERY) {
+        s->steer = 0;
+        s->owed += (s->both > RATE_HI) - (s->both < RATE_LO);
+    }
+    int n = PACKET + (s->owed > 0) - (s->owed < 0);
+    int sent = n < frames ? n : frames;
+    s->owed = clampi(s->owed - (sent - PACKET), -RATE_OWED, RATE_OWED);     /* a short packet is made up later */
+    return (unsigned)n * FRAME;
+}
+
+/* The bluebox's rate against USB's, measured over a 1.6 s window, in the feedback's units: as measured if
+ * it is near 48 kHz or the last one used, or if the window before said the same; else the last one used. */
+int rt_clock(int now)
+{
+    struct rt_state *s = (struct rt_state *)RT_STATE;
+    if (s->magic != RT_MAGIC)
+        return now;
+    if (near(now, CLK_48K) || near(now, s->clk) || near(now, s->clk_odd)) {
+        s->clk = now;
+        s->clk_odd = 0;
+        return now;
+    }
+    s->clk_odd = now;
+    return s->clk ? s->clk : CLK_48K;
+}
+
+/* At 0x0806618c, in place of "cmp.w r0, #0x120": r0 the packet's bytes, r5 the ring, ip its write index. */
+__attribute__((naked)) void rt_out_hook(void)
+{
+    __asm volatile(
+        "push {r0, r1, r4, lr}\n"
+        "mov r1, r5\n"
+        "bl rt_out_packet\n"
+        "mov r12, r0\n"
+        "pop {r0, r1, r4, lr}\n"
+        "cmp.w r0, #0x120\n"
+        "bx lr\n");
+}
+
+/* At 0x08065db2, in place of "cmp r3, r2; ldr r1, [r0]": r2 the size chosen, r3 the ring's bytes. */
+__attribute__((naked)) void rt_in_hook(void)
+{
+    __asm volatile(
+        "push {r0, r3, r12, lr}\n"
+        "mov r0, r2\n"
+        "mov r1, r3\n"
+        "bl rt_in_packet\n"
+        "mov r2, r0\n"
+        "pop {r0, r3, r12, lr}\n"
+        "ldr r1, [r0]\n"
+        "cmp r3, r2\n"
+        "bx lr\n");
+}
+
+/* At 0x080666b6, in place of "add.w r3, r3, r5, lsr #3": r5 >> 3 the rate measured. */
+__attribute__((naked)) void rt_clock_hook(void)
+{
+    __asm volatile(
+        "push {r1, r3, r4, lr}\n"
+        "lsrs r0, r5, #3\n"
+        "bl rt_clock\n"
+        "pop {r1, r3, r4, lr}\n"
+        "add r3, r0\n"
+        "bx lr\n");
 }
 
 /* At 0x0804ff46, in place of "movs r1, #0xd; mov r0, r7": r6 is the mixer, r7 the context. */
