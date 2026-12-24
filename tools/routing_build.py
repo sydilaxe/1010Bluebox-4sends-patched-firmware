@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "addons", "routing.json")
 OUT_METRICS = os.path.join(ROOT, "addons", "routing-metrics.json")
 METRICS = os.path.join(ROOT, "addons", "metrics.json")
-BCD_METRICS = "2.01"          # the routing build + 1, as every metrics build
+BCD_METRICS = "2.03"          # the routing build + 1, as every metrics build
 CC = "arm-none-eabi-gcc"
 COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffreestanding",
           "-fno-builtin", "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections",
@@ -30,8 +30,8 @@ COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", 
 M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_hook"])
 M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
-VERSION = "0.6.3"
-BCD = "2.00"
+VERSION = "0.6.4"
+BCD = "2.02"
 ID_CUEB, ID_CUE_MODE, ID_USB, ID_USB_TYPE, ID_USB_IN = 0x1D9, 0x1DA, 0x1DB, 0x1DC, 0x1DD
 ROWS = 0x0814B548           # MAIN's settings rows (u16 ids, zero-terminated)
 SENDS = 0x0814BEC0          # the MIXER sends page's index -> setting id table
@@ -180,6 +180,24 @@ def addon(m7, m4, built_with):
                  "the integrator as it was for a window in which the playback ring ran under a packet or the engine "
                  "played silence (rt_mix notes it each block). A stall on the host (tens of ms of lost packets) no "
                  "longer winds the integrator up, so the ring settles in seconds after it, not 20 s and more."},
+        {"group": "USB clock", "address": "0x0806618c", "old": "b0f5907f",
+         "new": h(bl(0x0806618C, s["rt_out_hook"])),
+         "asm_old": "cmp.w r0, #0x120", "asm_new": "bl #%#x" % s["rt_out_hook"],
+         "what": "A playback packet from the computer, before it is copied into the ring: counts the frames beyond "
+                 "48, which the recording packets give back, and tops a ring that ran dry (the computer paused) up "
+                 "with silence, so it isn't refilled from what the computer holds ready. Then the compare it replaces."},
+        {"group": "USB clock", "address": "0x08065db2", "old": "93420168",
+         "new": h(bl(0x08065DB2, s["rt_in_hook"])),
+         "asm_old": "cmp r3, r2; ldr r1, [r0]", "asm_new": "bl #%#x" % s["rt_in_hook"],
+         "what": "A recording packet's size: while the computer plays too, 48 frames and one more (or less) for each "
+                 "frame playback took beyond 48, as the official 1.5.2 did and 1.5.5 no longer does, with a slow "
+                 "steering by what both rings hold. Recording alone keeps 1.5.5's own steering."},
+        {"group": "USB clock", "address": "0x080666b6", "old": "03ebd503",
+         "new": h(bl(0x080666B6, s["rt_clock_hook"])),
+         "asm_old": "add.w r3, r3, r5, lsr #3", "asm_new": "bl #%#x" % s["rt_clock_hook"],
+         "what": "The feedback window's end, where the measured clock goes into the rate asked of the computer: a "
+                 "measurement more than 15 Hz off counts only if the next window repeats it (a lost USB interrupt "
+                 "reads as 30 Hz for one window, and pulled 48 frames from the computer)."},
         {"group": "USB In", "address": "0x08136768", "old": "0a4b1b68",
          "new": h(b_w(0x08136768, s4["rt_def_count"])),
          "asm_old": "ldr r3, [pc, #0x28]; ldr r3, [r3]", "asm_new": "b.w #%#x" % s4["rt_def_count"],
@@ -279,8 +297,8 @@ def addon(m7, m4, built_with):
          "new": h(bl(0x081210AA, s4["rt_global_defaults"])),
          "asm_old": "bl #0x81208a2", "asm_new": "bl #%#x" % s4["rt_global_defaults"],
          "what": "The bluebox's own settings (settings.tml, TOOLS), the last default (0x204): then USB MIDI ON."},
-        {"group": "Version", "address": "0x08076be4", "old": "6401", "new": "0002",
-         "what": "Device release (bcdDevice) 1.64 -> 2.00: routing 0.6.3 on patch 1.2.0, official 1.5.5 (0.6.1 was 1.96, 0.6.0 1.94, 0.5.0 1.92; 0.2.0-0.4.7, on official 1.5.2, were 1.70-1.91). Removing the add-on gives 1.64 back."},
+        {"group": "Version", "address": "0x08076be4", "old": "6401", "new": "0202",
+         "what": "Device release (bcdDevice) 1.64 -> 2.02: routing 0.6.4 on patch 1.2.0, official 1.5.5 (0.6.3 was 2.00, 0.6.2 1.98, 0.6.1 1.96, 0.6.0 1.94, 0.5.0 1.92; 0.2.0-0.4.7, on official 1.5.2, were 1.70-1.91). Removing the add-on gives 1.64 back."},
         {"group": "Version", "address": "0x080dff00", "old": "312e352e35750000", "new": "42454e424f587631",  # ends at the gap's next zero
          "what": "The version the screens show, the patch's \"1.5.5u\", becomes \"BENBOXv1\" (0.3.1-0.6.0: \"1.6SU\")."},
         {"group": "Split cue screens", "address": "0x0814b66c", "old": "d1851208",

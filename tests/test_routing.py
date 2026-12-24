@@ -51,7 +51,10 @@ S_UL = S_USB + 0x18 * 12
 S_UR = S_UL + 4 * 64
 S_FB_HOLD = S_UR + 4 * 64 + 9 * 4 + 0x14 + 4 + 2 * 4 * 64
 S_MIDI_WANT, S_MIDI_OFF = S_FB_HOLD + 4, S_FB_HOLD + 8
+S_OWED = S_FB_HOLD + 4 * 6                     # after the USB MIDI words
+S_CLK = S_OWED + 4 * 5
 MIDI_OFF = 0x46464F4D
+RT_MAGIC = 0x32545237
 INTEG, PB_RING, PB_SILENT = 0x24009508, 0x240001DC, 0x24009588
 RET = 0x08000100
 ID_CUEB, ID_CUE_MODE, T_GLOBAL = 0x1D9, 0x1DA, 0x18
@@ -227,7 +230,7 @@ class SplitCue(unittest.TestCase):
         e.event(MIX_NODE, 1, ID_CUEB, 1000)
         e.event(MIX_NODE, 2, ID_CUEB, 1000)                  # no input: never mixed
         self.block()
-        self.assertEqual(e.r32(STATE + S_MAGIC), 0x32545236)
+        self.assertEqual(e.r32(STATE + S_MAGIC), RT_MAGIC)
         self.assertEqual(e.r32(STATE + S_MODE), 1, "CUE Mode Mono")
         pre0, post0 = STATE + S_PRE, STATE + S_POST
         g0, g1 = self.level(post0), self.level(post0 + 0x18)
@@ -650,6 +653,199 @@ class SplitCue(unittest.TestCase):
         self.block()                                     # 144 frames: fine
         self.assertEqual(e.r32(STATE + S_FB_HOLD), 0)
         e.w32(PB_RING, 0)
+
+class Stream:
+    """The computer and the bluebox playing and recording together, a millisecond at a time, through the
+    firmware's own playback packet, recording packet and feedback window routines; the engine's reads and
+    writes of the rings are here. held is what the computer has ready to play, against where it started:
+    like the apps, it plays one frame for each it records."""
+    PLAY, REC, PBUF, RBUF = 0x24070000, 0x24070040, 0x24071000, 0x24072000
+
+    def __init__(self, test, image, state=True):
+        e = self.e = Emu(test, image)
+        for ring, buf, at, fill in ((self.PLAY, self.PBUF, PB_RING, 144), (self.REC, self.RBUF, 0x240001E0, 96)):
+            e.uc.mem_write(ring, struct.pack("<8I", buf, 0x900, 6, 0, fill * 6, 0, 1, 1))
+            e.w32(at, ring)
+        e.w32(0x240001D8, 48000)
+        e.w32(0x24009578, 0x24073000)                        # the packets' own buffers
+        e.w32(0x24009580, 0x24073400)
+        e.uc.mem_write(0x24073400, b"\x11" * 320)
+        e.w32(0x2400009C, 96 * 256)
+        e.w32(0x2400950C, 0xC0000)
+        if state:
+            e.w32(STATE + S_MAGIC, RT_MAGIC)
+        self.length, self.sizes = 0, []
+
+        def leave(value=None):
+            if value is not None:
+                e.reg("r0", value)
+            e.reg("pc", e.reg("lr"))
+        for at, fn in ((0x08066EAC, lambda: leave(self.length)), (0x08066E94, leave),
+                       (0x08066E7C, lambda: (self.sizes.append(e.reg("r3") // 6), leave()))):
+            e.uc.hook_add(unicorn.UC_HOOK_CODE, lambda uc, a, n, d, fn=fn: fn(), begin=at, end=at)
+        self.ms, self.held, self.engine, self.due, self.lost = 0, 0, 0.0, 0.0, 0
+        self.silent, self.ran = 0, []
+
+    def fill(self, ring):
+        w, r = struct.unpack("<II", self.e.uc.mem_read(ring + 0x10, 8))
+        return (w - r) % 0x900 // 6
+
+    def move(self, ring, field, frames):
+        at = ring + field
+        self.e.w32(at, (self.e.r32(at) + frames * 6) % 0x900)
+
+    def rate(self):
+        return self.e.r32(0x2400950C) / 16.384
+
+    def window(self):
+        """The feedback window's end (0x08066630), with the clock's count for it."""
+        e = self.e
+        sp = e.reg("sp")
+        count = round(2457600 * (1 + self.ppm * 1e-6) * (1 + self.lost / 1600))
+        for r, v in (("r0", 0x24009518), ("r1", 0x24009510), ("r3", count), ("r4", 0x24009588), ("r5", PB_RING)):
+            e.reg(r, v)
+        e.run(0x08066630, 0x08066530)
+        e.reg("sp", sp)
+        self.lost = 0
+
+    def run(self, ms, ppm=0, paused=False, playing=True, recording=True):
+        e, self.ppm = self.e, ppm
+        for _ in range(ms):
+            self.engine += 48 * (1 + ppm * 1e-6)
+            while self.engine >= 32:                         # the engine's blocks
+                self.engine -= 32
+                if self.fill(self.PLAY) >= 32:
+                    self.move(self.PLAY, 0x14, 32)
+                else:
+                    self.silent += 1
+                if self.fill(self.REC) + 32 < 384:
+                    self.move(self.REC, 0x10, 32)
+            if not paused:
+                if playing:
+                    self.due += self.rate() / 1000
+                    out = max(47, min(49, int(self.due + 1e-6)))
+                    self.due -= out
+                    self.length = out * 6
+                    e.reg("r1", 1)
+                    e.reg("lr", RET | 1)
+                    e.run(0x0806612C, RET)
+                if recording:
+                    e.reg("r1", 0x82)
+                    e.reg("lr", RET | 1)
+                    e.run(0x08065D3C, RET)
+                if playing and recording:
+                    self.held += self.sizes[-1] - out
+            self.ms += 1
+            if self.ms % 1600 == 0:
+                self.window()
+            self.ran.append((self.held, self.fill(self.PLAY), self.fill(self.REC)))
+
+
+@unittest.skipUnless(FIRMWARE, "set BLUEBOX_BIN to the official desktop 1.5.5 BLUEBOX.BIN")
+class UsbInStep(unittest.TestCase):
+    """USB in step (0.6.2): the computer's reserve stays put through what drained it on 0.6.1."""
+    HOOKS = ("0x0806618c", "0x08065db2", "0x080666b6")
+
+    @classmethod
+    def setUpClass(cls):
+        with open(FIRMWARE, "rb") as f:
+            cls.image = pb.build(f.read(), M, ADDONS, "patched", "routing")
+        before = bytearray(cls.image)                        # as 0.6.1: without the three hooks
+        for p in RT["patches"]:
+            if p["address"] in cls.HOOKS:
+                at = int(p["address"], 16) - BASE
+                before[at:at + 4] = bytes.fromhex(p["old"])
+        cls.before = bytes(before)
+
+    def lost_interrupts(self, image):
+        s = Stream(self, image)
+        s.run(6400)
+        start = s.held
+        s.lost = 2
+        s.run(9600)
+        return min(h for h, _, _ in s.ran[6400:]) - start, s
+
+    def test_a_wrong_clock_measurement(self):
+        self.assertLess(self.lost_interrupts(self.before)[0], -60, "0.6.1: two lost interrupts take the reserve")
+        low, s = self.lost_interrupts(self.image)
+        self.assertGreaterEqual(low, -4)
+        self.assertEqual(s.silent, 0)
+
+    def pause(self, image):
+        s = Stream(self, image)
+        s.run(6400)
+        s.run(60, paused=True)
+        start, at = s.held, len(s.ran)
+        s.silent = 0
+        s.run(16000)
+        return min(h for h, _, _ in s.ran[at:]) - start, s, at
+
+    def test_after_a_pause(self):
+        self.assertLess(self.pause(self.before)[0], -60, "0.6.1: the ring refills from the computer")
+        low, s, at = self.pause(self.image)
+        self.assertGreaterEqual(low, -4)
+        self.assertLessEqual(s.silent, 2, "the computer back, no more silence")
+        self.assertTrue(all(75 <= p <= 210 for _, p, _ in s.ran[at + 5:]), "the ring is back at once")
+
+    def test_the_silence_goes_after_what_is_there(self):
+        s = Stream(self, self.image)
+        e = s.e
+        e.uc.mem_write(s.PBUF, b"\x22" * 0x900)
+        e.w32(s.PLAY + 0x14, 0x900 - 60)                     # 20 frames left, across the end of the buffer
+        e.w32(s.PLAY + 0x10, 60)
+        s.length = 288
+        e.reg("r1", 1)
+        e.reg("lr", RET | 1)
+        e.run(0x0806612C, RET)
+        got = bytes(e.uc.mem_read(s.PBUF, 60 + 600 + 288 + 6))
+        self.assertEqual(got, b"\x22" * 60 + b"\0" * 600 + b"\x11" * 288 + b"\x22" * 6)
+        self.assertEqual(e.r32(s.PLAY + 0x10), 60 + 600 + 288)
+
+    def test_a_bluebox_fast_or_slow(self):
+        for ppm in (-300, -20, 20, 300):
+            s = Stream(self, self.image)
+            s.run(16000, ppm=ppm)
+            held = [h for h, _, _ in s.ran]
+            self.assertGreaterEqual(min(held), -10, "%d ppm" % ppm)
+            self.assertLessEqual(max(held), 30, "%d ppm" % ppm)
+            self.assertEqual(s.silent, 0)
+            self.assertAlmostEqual(s.rate(), 48000 * (1 + ppm * 1e-6), delta=6)
+            left = [c for _, _, c in s.ran[1000:]]
+            self.assertTrue(0 <= min(left) and max(left) <= 130, "%d ppm: %d to %d" % (ppm, min(left), max(left)))
+            self.assertTrue(set(s.sizes) <= {47, 48, 49})
+
+    def test_recording_alone_is_steered_as_before(self):
+        a, b = Stream(self, self.image), Stream(self, self.before)
+        for s in (a, b):
+            s.run(6000, ppm=300, playing=False)
+        self.assertEqual(a.sizes, b.sizes)
+
+    def test_playing_alone_leaves_nothing_to_give_back(self):
+        s = Stream(self, self.image)
+        s.run(3000, ppm=300, recording=False)
+        self.assertEqual(s.e.r32(STATE + S_OWED), 0)
+
+    def test_as_before_until_the_state_exists(self):
+        a, b = Stream(self, self.image, state=False), Stream(self, self.before, state=False)
+        for s in (a, b):
+            s.run(4000, ppm=100)
+        self.assertEqual((a.sizes, a.ran), (b.sizes, b.ran))
+
+    def test_the_clock_measurement(self):
+        e = Emu(self, self.image)
+        e.w32(STATE + S_MAGIC, RT_MAGIC)
+
+        def clock(now):
+            e.call(SYM["rt_clock"], now)
+            return e.reg("r0")
+        self.assertEqual(clock(98310), 98310, "near 48 kHz: as measured")
+        self.assertEqual(clock(98310 + 61), 98310, "one lost interrupt: the last one instead")
+        self.assertEqual(clock(98312), 98312)
+        self.assertEqual([clock(v) for v in (98380, 98382, 98381)], [98312, 98382, 98381],
+                         "really that far off: from the second")
+        self.assertEqual(clock(98304), 98304, "and straight back")
+
+
 
 # the M4's own objects, where the firmware has them (RAM at 0x30000000)
 DEFS_PTR = 0x3001EEF8       # -> the settings definitions table, 0x1c bytes per id
@@ -1358,12 +1554,12 @@ class RealFirmware(unittest.TestCase):
                          pb.build(self.data, M, ADDONS, "patched", "metrics"))
 
     def test_bcd_device_and_version(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x08076BE4 - BASE)[0], 0x0200)
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x08076BE4 - BASE)[0], 0x0202)
         self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF09 - BASE], b"BENBOXv1\0")
 
     def test_hooks_replace_what_the_official_file_holds(self):
         hooks = [p for p in RT["patches"] if "asm_old" in p or p["group"] == "Split cue screens"]
-        self.assertEqual(len(hooks), 40)
+        self.assertEqual(len(hooks), 43)
         patched = pb.build(self.data, M, ADDONS, "patched")
         for p in hooks:
             a = int(p["address"], 16) - BASE
