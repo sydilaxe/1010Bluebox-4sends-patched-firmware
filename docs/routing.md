@@ -1,8 +1,8 @@
 # Routing add-on: how it hooks the audio engine
 
 The routing add-on (`addons/routing.json`, built from `src/rt_m7.c` and `src/rt_m4.c` by
-`tools/routing_build.py`) goes on top of latency patch 1.2.0 (1.1.5 for 0.4.4-0.4.7, 1.1.4 before). Version 0.6.4 has **split cue** (the audio
-path, 0.1.0, and the screens to set it, 0.2.x) the **USB send bus** (0.3.0) and **USB In**, the USB return as a track's input (0.4.0), the **USB MIDI** switch (0.6.0) and **USB in step** (0.6.2). It reports `bcdDevice` 2.02 and
+`tools/routing_build.py`) goes on top of latency patch 1.2.0 (1.1.5 for 0.4.4-0.4.7, 1.1.4 before). Version 0.6.5 has **split cue** (the audio
+path, 0.1.0, and the screens to set it, 0.2.x) the **USB send bus** (0.3.0) and **USB In**, the USB return as a track's input (0.4.0), the **USB MIDI** switch (0.6.0) and **USB in step** (0.6.2). It reports `bcdDevice` 2.04 and
 shows **BENBOXv1**.
 
 Addresses are flash addresses in the official desktop 1.5.5 `BLUEBOX.BIN` (the file's first byte is at
@@ -57,17 +57,17 @@ from the strip's own CUE records every block.
 | `0x0806668a` (USB IRQ, the clock loop's integrator step; patch 1.1.2's `bl 0x080dff54`) | `bl 0x080dff54` | `bl rt_fb_integ_hook`: as 1.1.2, and a window flagged by `rt_mix` (playback ring under 48 frames, or the silent counter `0x24009588` set) is left out of the integrator, so a host stall doesn't wind it up (0.4.6) |
 | `0x08136768`, `0x081367c8` (a setting's choice count and maximum, from its definition) | `ldr r3, [pc, #...]` | `b.w rt_def_count` / `b.w rt_def_max`: as stock, except USB In, which offers OFF and the project's tracks (Chan Count, `0x113`) (0.4.6) |
 | `0x08124f94` (recording starts: each rec-enabled track's Source; None makes no file, In L / In R a mono one) | `bl 0x08120848` | `bl rt_rec_source`: the USB In track reads as a stereo input, so it records in stereo even with Source None (0.4.7). The audio core records the track itself, so the file holds the USB return |
-| `0x0804c4e0` (engine loop, `bl 0x08051c4c`: routes each event from the screens core) | `bl 0x08051c4c` | `bl rt_route_hook`: the routing code sees every event before it is queued, then the router runs. A node's queue (`0x0804e378`) holds 64 events and drops the rest silently, and a project load sends more than that, so from 0.4.3 the routing settings no longer depend on the queue (a saved USB In did nothing after power-on until it was changed) |
-| `0x0804ff46` (mixer, after the strip loop) | `movs r1, #0xd; mov r0, r7` | `bl rt_mix_hook`: reads the mixer's and the global queue for `0x1d9`/`0x1da`, clears the CUE B bus, adds every strip with an input into it (in Mono only), then does the two instructions |
+| `0x0804c4e0` (engine loop, `bl 0x08051c4c`: routes each event from the screens core) | `bl 0x08051c4c` | `bl rt_route_hook`: the routing code sees every event before it is queued, then the router runs. A node's queue (`0x0804e378`) holds 64 events and drops the rest silently, and a project load sends more than that, so from 0.4.3 the routing settings no longer depend on the queue (a saved USB In did nothing after power-on until it was changed). To 0.6.4 the mixer hook also read the queue after that, so an older value still in it could undo a newer one it had dropped; 0.6.5 takes the settings here only |
+| `0x0804ff46` (mixer, after the strip loop) | `movs r1, #0xd; mov r0, r7` | `bl rt_mix_hook`: clears the CUE B bus, adds every strip with an input into it (in Mono only), then does the two instructions |
 | `0x0805214c` (final stage, phones right) | `bl 0x08055dc4` (copy) | `bl rt_phones_hook`: the copy, then in Mono rewrites both phones channels. The CUE B bus is used once: a block the mixer didn't refill gives silence, not a repeat |
 | `0x0804fb56` (channel strip, level for the screens) | `vldr s1, [r4, #0x30]` | `bl rt_level_hook`: when the MIXER page shows CUE B (mixer `+0xe6c` = `0x1d9`), the track's CUE B value; the page's faders are drawn from this level, so without it CUE B's faders didn't move |
 | `0x0806b3a0` (output node vtable, process) | `0x0804e3ad` | `rt_out`: notes the node's address (phones level, Phones Src), then the official process |
-| `0x08076be4` | `bcdDevice` 1.64 | 2.02 (0.6.3 was 2.00, 0.6.2 1.98, 0.6.1 1.96, 0.6.0 1.94, 0.5.0 1.92; 0.2.0-0.4.7, on the official 1.5.2, were 1.70-1.91) |
+| `0x08076be4` | `bcdDevice` 1.64 | 2.04 (0.6.4 was 2.02, 0.6.3 2.00, 0.6.2 1.98, 0.6.1 1.96, 0.6.0 1.94, 0.5.0 1.92; 0.2.0-0.4.7, on the official 1.5.2, were 1.70-1.91) |
 | `0x080dff00` | "1.5.5u" | "BENBOXv1" (0.3.1-0.6.0: "1.6SU"; 0.2.3-0.3.0: "1.5.4r"). Room for 15 characters before the patch's code at `0x080dff10`; the font is 6 pixels a character and the labels are over 100 wide |
 
 The code is at `0x080d0000` (about 2.8 KB, room to `0x080d4000`), clear of the patch's routines
 (`0x080dfa00`–`0x080dffff`). Its state is at `0x2404c400`–`0x2404d000` (0.2.x-0.3.x: to `0x2404cc00`), above the metrics add-on's
-counters, RAM neither core refers to (a test checks). It initialises itself on first use (magic "7RT2", changed whenever the layout does: the RAM outlives a reset).
+counters, RAM neither core refers to (a test checks). It is set up afresh each time the bluebox starts (`rt_usb_start`, 0.6.5): the RAM outlives a restart, and to 0.6.4 what it held of the engine's nodes did too.
 
 ### The screens (M4)
 
@@ -131,15 +131,16 @@ State: the USB bus, its 12 send records and its buffers follow the split cue sta
 
 **USB In** (`0x1dd`, MAIN, under USB Rcv: OFF, 1-12, key `usbintrack`) picks the track that hears the USB
 return in stereo, whatever its own Source (`0x112`) says; no input port is written over. A track number above
-the current track count does nothing. The track's own Source is kept and comes back when USB In moves or is
-OFF.
+the current track count does nothing. The track's own Source is kept, and followed if it changes meanwhile, and comes back when
+USB In moves or is OFF. (To 0.6.4 the mixer strip got back the kind it had when USB In took the track: after loading a project, or
+changing the Source, that track could be silent, or stereo for mono, until its Source was set again.)
 
 | Where | Stock | Now |
 |---|---|---|
 | `0x0806b2c4` (input node vtable, process `0x0804d368`) | | `rt_in`: the USB In track's record (node `+0x20 + t × 0x20`: `+0` port 0-5, `+4` kind 0 none / 1 L / 2 R / 3 stereo; count `+0x1a0`) becomes port 6, stereo; its own is kept |
 | `0x0804d446` (input node, a port's bus) | `bl 0x08053508` (context `+0x158a0 + port × 20`) | `rt_in_port`: port 6 is the USB return's bus (silent unless USB playback came this block) |
 | `0x0804c818`, `0x0804c84a`, `0x0804c854` (USB Rcv `0x0804c808`: on switch `+0x14f7`, channel mask `+0x14f8`, port `+0x14fc`) | | while USB In is on: on, both channels, port 0, with port 0's two pointers in the routine's stack copy of the channel table (`sp + 8`/`+ 0xc`; port p's left and right are at `sp + 8 + 8p`/`sp + 0xc + 8p`) swapped for the USB return's buffers (cleared first) |
-| mixer strip `+6` (source kind, from `0x112`; 0 = the strip is skipped) | | `rt_mix`: 3 for the USB In track, its own put back after |
+| mixer strip `+6` (source kind, from `0x112`; 0 = the strip is skipped) | | `rt_mix`: 3 for the USB In track; after, the kind of its input record, which has followed its Source (3 stereo, 1 for L or R) |
 
 Order per block: USB Rcv (`0x08041022`), then the graph (input node, mixer, ...), then USB Send. The state now
 ends at `0x2404d000` (a test checks no firmware code refers to that RAM; the M7's interrupt stack starts at

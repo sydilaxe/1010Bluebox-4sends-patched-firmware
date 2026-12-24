@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "addons", "routing.json")
 OUT_METRICS = os.path.join(ROOT, "addons", "routing-metrics.json")
 METRICS = os.path.join(ROOT, "addons", "metrics.json")
-BCD_METRICS = "2.03"          # the routing build + 1, as every metrics build
+BCD_METRICS = "2.05"          # the routing build + 1, as every metrics build
 CC = "arm-none-eabi-gcc"
 COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffreestanding",
           "-fno-builtin", "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections",
@@ -30,8 +30,8 @@ COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", 
 M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_hook"])
 M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
-VERSION = "0.6.4"
-BCD = "2.02"
+VERSION = "0.6.5"
+BCD = "2.04"
 ID_CUEB, ID_CUE_MODE, ID_USB, ID_USB_TYPE, ID_USB_IN = 0x1D9, 0x1DA, 0x1DB, 0x1DC, 0x1DD
 ROWS = 0x0814B548           # MAIN's settings rows (u16 ids, zero-terminated)
 SENDS = 0x0814BEC0          # the MIXER sends page's index -> setting id table
@@ -122,8 +122,7 @@ def addon(m7, m4, built_with):
                  "empty gap: the CUE B bus, the phones split and the hooks' entry points. Its state is at "
                  "0x2404c400, RAM neither core uses."},
         hook("Split cue", 0x0804ff46, "0d213846", s["rt_mix_hook"], "movs r1, #0xd; mov r0, r7",
-             "Mixer process, right after the channel-strip loop: calls rt_mix_hook, which reads this "
-             "block's CUE B and CUE Mode events, adds each strip into the CUE B bus, then does the two "
+             "Mixer process, right after the channel-strip loop: calls rt_mix_hook, which adds each strip into the CUE B bus, then does the two "
              "instructions it replaces."),
         hook("Split cue", 0x0805214c, "03f03afe", s["rt_phones_hook"], "bl #0x8055dc4",
              "Final output stage, the copy of the phones bus's right channel to the codec: does that copy, "
@@ -186,8 +185,8 @@ def addon(m7, m4, built_with):
              "A setting's last value: for USB In, Chan Count, so the knob stops at the project's last track.", op="b.w"),
         hook("Split cue", 0x0804c4e0, "05f0b4fb", s["rt_route_hook"], "bl #0x8051c4c",
              "The engine's event loop, where it routes each event from the screens core: the routing "
-             "code sees it first (CUE B, CUE Mode, USB send, USB Bus, USB In), then the router queues it. "
-             "A queue holds 64 events, so a project load could lose ours (USB In stayed OFF after power-on)."),
+             "code takes its own settings (CUE B, CUE Mode, USB send, USB Bus, USB In, USB MIDI) here, then "
+             "the router queues it. Not from the queues: one holds 64 events, so a project load could lose ours."),
         hook("USB send", 0x0804c5b6, "d6f80035", s["rt_usb_hook"], "ldr.w r3, [r6, #0x500]",
              "The audio object, where USB Send (0x203) picks the pair copied to the computer: with USB "
              "Send 3 (the USB bus) rt_usb copies the bus every track's USB send (0x1db) feeds and goes "
@@ -250,7 +249,7 @@ def addon(m7, m4, built_with):
         hook("USB MIDI", 0x081210aa, "fff7fafb", s4["rt_global_defaults"], "bl #0x81208a2",
              "The bluebox's own settings (settings.tml, TOOLS), the last default (0x204): then USB MIDI ON."),
         {"group": "Version", "address": "0x08076be4", "old": bcd("1.64"), "new": bcd(BCD),
-         "what": "Device release (bcdDevice) 1.64 -> 2.02: routing 0.6.4 on patch 1.2.0, official 1.5.5 (0.6.3 was 2.00, 0.6.2 1.98, 0.6.1 1.96, 0.6.0 1.94, 0.5.0 1.92; 0.2.0-0.4.7, on official 1.5.2, were 1.70-1.91). Removing the add-on gives 1.64 back."},
+         "what": "Device release (bcdDevice) 1.64 -> 2.04: routing 0.6.5 on patch 1.2.0, official 1.5.5 (0.6.4 was 2.02, 0.6.3 2.00, 0.6.2 1.98, 0.6.1 1.96, 0.6.0 1.94, 0.5.0 1.92; 0.2.0-0.4.7, on official 1.5.2, were 1.70-1.91). Removing the add-on gives 1.64 back."},
         {"group": "Version", "address": "0x080dff00", "old": "312e352e35750000", "new": "42454e424f587631",  # ends at the gap's next zero
          "what": "The version the screens show, the patch's \"1.5.5u\", becomes \"BENBOXv1\" (0.3.1-0.6.0: \"1.6SU\")."},
         {"group": "Split cue screens", "address": "0x0814b66c", "old": "d1851208",
