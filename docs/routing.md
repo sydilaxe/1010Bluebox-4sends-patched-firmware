@@ -1,8 +1,8 @@
 # Routing add-on: how it hooks the audio engine
 
 The routing add-on (`addons/routing.json`, built from `src/rt_m7.c` and `src/rt_m4.c` by
-`tools/routing_build.py`) goes on top of latency patch 1.2.0 (1.1.5 for 0.4.4-0.4.7, 1.1.4 before). Version 0.6.1 has **split cue** (the audio
-path, 0.1.0, and the screens to set it, 0.2.x) the **USB send bus** (0.3.0) and **USB In**, the USB return as a track's input (0.4.0), and the **USB MIDI** switch (0.6.0). It reports `bcdDevice` 1.96 and
+`tools/routing_build.py`) goes on top of latency patch 1.2.0 (1.1.5 for 0.4.4-0.4.7, 1.1.4 before). Version 0.6.3 has **split cue** (the audio
+path, 0.1.0, and the screens to set it, 0.2.x) the **USB send bus** (0.3.0) and **USB In**, the USB return as a track's input (0.4.0), and the **USB MIDI** switch (0.6.0). It reports `bcdDevice` 2.00 and
 shows **BENBOXv1**.
 
 Addresses are flash addresses in the official desktop 1.5.5 `BLUEBOX.BIN` (the file's first byte is at
@@ -62,12 +62,12 @@ from the strip's own CUE records every block.
 | `0x0805214c` (final stage, phones right) | `bl 0x08055dc4` (copy) | `bl rt_phones_hook`: the copy, then in Mono rewrites both phones channels. The CUE B bus is used once: a block the mixer didn't refill gives silence, not a repeat |
 | `0x0804fb56` (channel strip, level for the screens) | `vldr s1, [r4, #0x30]` | `bl rt_level_hook`: when the MIXER page shows CUE B (mixer `+0xe6c` = `0x1d9`), the track's CUE B value; the page's faders are drawn from this level, so without it CUE B's faders didn't move |
 | `0x0806b3a0` (output node vtable, process) | `0x0804e3ad` | `rt_out`: notes the node's address (phones level, Phones Src), then the official process |
-| `0x08076be4` | `bcdDevice` 1.64 | 1.96 (0.6.0 was 1.94, 0.5.0 1.92; 0.2.0-0.4.7, on the official 1.5.2, were 1.70-1.91) |
+| `0x08076be4` | `bcdDevice` 1.64 | 2.00 (0.6.1 was 1.96, 0.6.0 1.94, 0.5.0 1.92; 0.2.0-0.4.7, on the official 1.5.2, were 1.70-1.91) |
 | `0x080dff00` | "1.5.5u" | "BENBOXv1" (0.3.1-0.6.0: "1.6SU"; 0.2.3-0.3.0: "1.5.4r"). Room for 15 characters before the patch's code at `0x080dff10`; the font is 6 pixels a character and the labels are over 100 wide |
 
 The code is at `0x080d0000` (under 1 KB, room to `0x080d4000`), clear of the patch's routines
 (`0x080dfa00`–`0x080dffff`). Its state is at `0x2404c400`–`0x2404d000` (0.2.x-0.3.x: to `0x2404cc00`), above the metrics add-on's
-counters, RAM neither core refers to (a test checks). It initialises itself on first use (magic "4RT2", changed whenever the layout does: the RAM outlives a reset).
+counters, RAM neither core refers to (a test checks). It initialises itself on first use (magic "6RT2", changed whenever the layout does: the RAM outlives a reset).
 
 ### The screens (M4)
 
@@ -154,21 +154,22 @@ every entry to the audio core with target `0x18`. So the setting needs a definit
 
 USB MIDI is the last function in the configuration descriptor (RAM `0x240000ac`): 191 bytes and 3 interfaces come
 before its interface association, 291 and 5 with it. OFF serves the first 191, opens no MIDI endpoint and sends nothing.
-The computer only reads descriptors when it connects, so a change restarts USB, with the firmware's own reconnect code
-(`0x08065548`, new in 1.5.5, entered at `0x0806563a`): 50 ms off the bus, 10 ms more, then a new start.
+The computer only reads descriptors when it connects.
 
-That holds the engine up, so it waits until:
+**The setting is applied at power-on only (0.6.3).** USB starts (`0x0805de32`) before the screens core has read the
+saved settings, so the add-on starts it as before but sets the USB core's soft disconnect (`DCTL` bit 1). When the setting arrives,
+or after 10 s without it, the engine loop clears that bit, which takes no time, and the computer sees the bluebox for the first
+time, with or without MIDI. A later change is saved and waits for the next power-on.
 
-- the transport is stopped, as the firmware's own reconnect does;
-- no setting has come from the screens for 500 ms, and no project is loading (event `0x7b` on `0x18` starts a load, USB Rcv
-  `0x204` on `0x0c` is its last setting; 10 s at most). The queue between the cores (`0x08108b08`) holds 256 events and
-  overwrites the oldest, so a restart during a load would lose settings.
-
-With OFF saved, the bluebox still starts with its MIDI port on USB, and drops it once the project has loaded.
+0.6.0 and 0.6.1 applied a change at once, with the firmware's own reconnect code (`0x08065548`, entered at `0x0806563a`), once the
+transport was stopped. That runs in the engine's loop and holds it up for over 60 ms, under a computer that may be streaming. On a bluebox
+(probably 0.6.1, a Brick connected and running MIDI) analog input 2 went silent until a reboot. The restart is the only thing the setting did
+on the audio core, but how it silenced the input was not found; 1010's code still does the same when the cable is pulled.
 
 | Where | Stock | Now |
 |---|---|---|
-| `0x080410d4` (engine loop, about every other block) | `bl 0x08065548` | `bl rt_usb_service`: a due restart, else the firmware's check |
+| `0x080410d4` (engine loop, about every other block) | `bl 0x08065548` | `bl rt_usb_service`: at power-on, lets USB onto the bus once the setting is here; then the firmware's check |
+| `0x0805de32` (power-on, USB starts) | `bl 0x080654c8` | `bl rt_usb_start`: the same, then off the bus |
 | `0x08076bc8` (audio class table, three descriptor getters) | `0x080657c0` | `rt_config_desc` |
 | `0x080658ee` (audio class Init) | `bl 0x08066f40` | `bl rt_midi_init`: no MIDI endpoints when OFF |
 | `0x08067084` (send a MIDI message to USB) | `push {r4, lr}; sub sp, #0x10` | `b.w rt_midi_tx`: when OFF returns 1, as with no computer |
@@ -186,7 +187,7 @@ TRACK page's CUE and OUT3 knobs, USB In through the whole USB Rcv routine, and t
 drawing routines replaced by recorders. The firmware's DSP routines use the M7's double-precision FPU, which unicorn's M-profile models
 can't run, so the tests run them on an A-profile core in Thumb state.
 
-For USB MIDI the tests run the firmware's reconnect code, class table, class Init and MIDI send with the device library and
+For USB MIDI the tests run the power-on start, the engine loop's call, the class table, class Init and MIDI send with the device library and
 the USB core's registers stubbed, and the screens' setter, list and defaults.
 
 ## Not done yet

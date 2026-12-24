@@ -151,6 +151,8 @@ host's side.
 | 1.95 | 1.6SU, routing 0.6.0 + metrics add-on 1.1.0 |
 | 1.96 | BENBOXv1, routing 0.6.1 (0.6.0 with the new name on screen) on patch 1.2.0 |
 | 1.97 | BENBOXv1, routing 0.6.1 + metrics add-on 1.1.0 |
+| 2.00 | BENBOXv1, routing 0.6.3 (USB MIDI changes apply at power-on) on patch 1.2.0 |
+| 2.01 | BENBOXv1, routing 0.6.3 + metrics add-on 1.1.0 |
 
 Builds you make yourself with other changes keep the number they started from, so still label each
 run with the SHA-256 of the file you flashed.
