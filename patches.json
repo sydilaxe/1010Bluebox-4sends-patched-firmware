@@ -1,15 +1,15 @@
 {
   "name": "bluebox USB latency patch",
-  "version": "1.1.5",
-  "firmware": "1010music bluebox desktop 1.5.2",
-  "shows": "1.5.4u",
+  "version": "1.2.0",
+  "firmware": "1010music bluebox desktop 1.5.5",
+  "shows": "1.5.5u",
   "base": "0x08040000",
-  "size": 1102620,
-  "stock_sha256": "38a7944c9eed15dac18e2dac89e7574c9112f60b20324d77a4c26ba522607126",
+  "size": 1104388,
+  "stock_sha256": "62c1104b216768a54740270fd2fe762d2c249877c5583f18032556f495fd0357",
   "patches": [
     {
       "group": "USB rings",
-      "address": "0x08065146",
+      "address": "0x08065a72",
       "old": "4010",
       "new": "8010",
       "asm_old": "asrs r0, r0, #1",
@@ -18,16 +18,16 @@
     },
     {
       "group": "USB rings",
-      "address": "0x0806520c",
+      "address": "0x08065b38",
       "old": "b8bf",
       "new": "6c20",
       "asm_old": "it lt",
       "asm_new": "movs r0, #0x6c",
-      "what": "Playback ring pre-fill on SET_INTERFACE (1.1.5): the write index starts at 144 frames (0x360 bytes), the target the feedback loop holds, instead of 96 (1.1.0 to 1.1.4) or half the ring, 192 (official). Starting below the target made each stream open with the ring 48 frames short: the first windows asked for up to ~15 Hz more and the ring overshot before settling. The official code halved the size with rounding (\"it lt; addlt r0, r2, #1; asrs r0, r0, #1\"); 3/8 of the ring doesn't fit in those three 16-bit slots, so the patch loads the constant: 0x6c here. The ring is always 0x900 bytes (0x08064f86), and r2 keeps the size for the memset that follows. The flags these set are dead (the next flag-setting instruction comes before any reader)."
+      "what": "Playback ring pre-fill on SET_INTERFACE (1.1.5): the write index starts at 144 frames (0x360 bytes), the target the feedback loop holds, instead of 96 (1.1.0 to 1.1.4) or half the ring, 192 (official). Starting below the target made each stream open with the ring 48 frames short: the first windows asked for up to ~15 Hz more and the ring overshot before settling. The official code halved the size with rounding (\"it lt; addlt r0, r2, #1; asrs r0, r0, #1\"); 3/8 of the ring doesn't fit in those three 16-bit slots, so the patch loads the constant: 0x6c here. The ring is always 0x900 bytes (0x080658b2), and r2 keeps the size for the memset that follows. The flags these set are dead (the next flag-setting instruction comes before any reader)."
     },
     {
       "group": "USB rings",
-      "address": "0x0806520e",
+      "address": "0x08065b3a",
       "old": "501c",
       "new": "c000",
       "asm_old": "adds r0, r2, #1",
@@ -36,7 +36,7 @@
     },
     {
       "group": "USB rings",
-      "address": "0x08065210",
+      "address": "0x08065b3c",
       "old": "4010",
       "new": "00bf",
       "asm_old": "asrs r0, r0, #1",
@@ -45,7 +45,7 @@
     },
     {
       "group": "USB rings",
-      "address": "0x08065ce0",
+      "address": "0x08066654",
       "old": "a1f1c002",
       "new": "a1f2f002",
       "asm_old": "sub.w r2, r1, #0xc0",
@@ -54,7 +54,7 @@
     },
     {
       "group": "USB rings",
-      "address": "0x08065d10",
+      "address": "0x08066684",
       "old": "a1f1b906",
       "new": "a1f2e906",
       "asm_old": "sub.w r6, r1, #0xb9",
@@ -63,16 +63,16 @@
     },
     {
       "group": "USB rings",
-      "address": "0x0804c788",
-      "old": "9f2b",
-      "new": "6f2b",
-      "asm_old": "cmp r3, #0x9f",
-      "asm_new": "cmp r3, #0x6f",
+      "address": "0x0804c948",
+      "old": "9f2f",
+      "new": "6f2f",
+      "asm_old": "cmp r7, #0x9f",
+      "asm_new": "cmp r7, #0x6f",
       "what": "For a host that doesn't read the feedback endpoint, the engine slips a frame to keep the playback ring in a window around the target: its low edge, 160 to 112 frames. Linux reads feedback, so the Brick never takes this path."
     },
     {
       "group": "USB rings",
-      "address": "0x0804c936",
+      "address": "0x0804ca9c",
       "old": "e02e",
       "new": "b02e",
       "asm_old": "cmp r6, #0xe0",
@@ -81,107 +81,136 @@
     },
     {
       "group": "USB rings",
-      "address": "0x0804c93c",
-      "old": "e021",
-      "new": "b021",
-      "asm_old": "movs r1, #0xe0",
-      "asm_new": "movs r1, #0xb0",
+      "address": "0x0804caa2",
+      "old": "e023",
+      "new": "b023",
+      "asm_old": "movs r3, #0xe0",
+      "asm_new": "movs r3, #0xb0",
       "what": "The same high edge, its second use (a MOVLT inside an IT block; decoded alone it reads as MOVS)."
     },
     {
       "group": "Version",
       "address": "0x080dff00",
       "old": "0000000000000000",
-      "new": "312e352e34750000",
-      "what": "The text \"1.5.4u\", written into the empty gap between the two cores' images (all zero from 0x0808a0d0 to 0x080e0000, nothing points into it). The official \"1.5.2\" string stays: its last byte is also the \"2\" in option lists and a keypad, merged by the linker."
+      "new": "312e352e35750000",
+      "what": "The text \"1.5.5u\", written into the empty gap between the two cores' images (all zero from 0x0808aa7c to 0x080e0000, nothing points into it). The official \"1.5.5\" string stays: its last byte is also the \"5\" in option lists, merged by the linker."
     },
     {
       "group": "Version",
-      "address": "0x081315a0",
-      "old": "d06b1408",
+      "address": "0x08131cd8",
+      "old": "7c721408",
       "new": "00ff0d08",
-      "what": "TOOLS screen version label (UI core, at 0x0813149c): points at \"1.5.4u\" instead of \"1.5.2\"."
+      "what": "TOOLS screen version label (UI core): points at \"1.5.5u\" instead of \"1.5.5\"."
     },
     {
       "group": "Version",
-      "address": "0x0813a1f4",
-      "old": "d06b1408",
+      "address": "0x0813a8c4",
+      "old": "7c721408",
       "new": "00ff0d08",
-      "what": "Version label (UI core, at 0x0813a1b2, x 200, 120 pixels wide): points at \"1.5.4u\"."
+      "what": "Version label (UI core): points at \"1.5.5u\" instead of \"1.5.5\"."
     },
     {
       "group": "Version",
-      "address": "0x08141ab4",
-      "old": "d06b1408",
+      "address": "0x08142184",
+      "old": "7c721408",
       "new": "00ff0d08",
-      "what": "Start-up screen version label (UI core, at 0x08141a8a, x 200, 120 pixels wide): points at \"1.5.4u\"."
+      "what": "Start-up screen version label (UI core): points at \"1.5.5u\" instead of \"1.5.5\"."
     },
     {
       "group": "Capture ring",
-      "address": "0x0806545a",
-      "old": "d0e90426",
-      "new": "7af059fd",
-      "asm_old": "ldrd r2, r6, [r0, #0x10]",
+      "address": "0x08065d74",
+      "old": "dff8f4e2",
+      "new": "7af0ccf8",
+      "asm_old": "ldr.w lr, [pc, #0x2f4]",
       "asm_new": "bl #0x80dff10",
-      "what": "Capture packet send: reads the ring's two positions through the new routine at 0x080dff10 instead of directly."
+      "what": "Capture packet send, just before it reads the ring's positions and steers its fill: goes through the new routine at 0x080dff10, which also loads lr as the replaced instruction did (0x2400951c, the steering's packet count)."
     },
     {
       "group": "Capture ring",
       "address": "0x080dff10",
-      "old": "000000000000000000000000000000000000000000000000000000000000000000000000",
-      "new": "d0e90426b2eb060c48bf0cf5106cbcf5906fd8bf7047b2f5107648bf06f5106646617047",
+      "old": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "new": "f446d0e904168b1b48bf03f51063b3f5906f08ddb1f5107348bf03f5106343614ff4c0433b6049f21c5ec2f2004e6047",
       "code": [
-        "ldrd r2, r6, [r0, #0x10]",
-        "subs.w ip, r2, r6",
+        "mov ip, lr",
+        "ldrd r1, r6, [r0, #0x10]",
+        "subs r3, r1, r6",
         "it mi",
-        "addmi.w ip, ip, #0x900",
-        "cmp.w ip, #0x480",
-        "it le",
-        "bxle lr",
-        "subs.w r6, r2, #0x240",
+        "addmi.w r3, r3, #0x900",
+        "cmp.w r3, #0x480",
+        "ble #0x80dff36",
+        "subs.w r3, r1, #0x240",
         "it mi",
-        "addmi.w r6, r6, #0x900",
-        "str r6, [r0, #0x14]",
-        "bx lr"
+        "addmi.w r3, r3, #0x900",
+        "str r3, [r0, #0x14]",
+        "mov.w r3, #0x6000",
+        "str r3, [r7]",
+        "movw lr, #0x951c",
+        "movt lr, #0x2400",
+        "bx ip"
       ],
-      "what": "New routine, in the empty gap: reads the capture ring's positions as before; if it holds more than 192 frames, moves the read position to leave 96 (older frames are skipped). The ring fills up while the host hasn't started reading yet, and stayed full (8 ms) for the whole stream."
+      "what": "New routine, in the empty gap: if the capture ring holds more than 192 frames, moves the read position to leave 96 (older frames are skipped) and sets the official steering's smoothed fill (0x2400009c, frames * 256) to 96 to match. The ring fills up while the host hasn't started reading yet; the official 1.5.5 then takes about 3 s to bring 384 frames down to 200, a frame every 16 packets."
+    },
+    {
+      "group": "Capture ring",
+      "address": "0x08065e20",
+      "old": "b6f5484f",
+      "new": "b6f5d04f",
+      "asm_old": "cmp.w r6, #0xc800",
+      "asm_new": "cmp.w r6, #0x6800",
+      "what": "Capture steering (new in the official 1.5.5): above this smoothed fill (frames * 256) one packet in 16 carries a frame more. 200 frames becomes 104, so the ring is held at 96 (2 ms) instead of 192 (4 ms)."
+    },
+    {
+      "group": "Capture ring",
+      "address": "0x08065e28",
+      "old": "b6f5384f",
+      "new": "b6f5b04f",
+      "asm_old": "cmp.w r6, #0xb800",
+      "asm_new": "cmp.w r6, #0x5800",
+      "what": "The same steering, its low edge (a frame less): 184 frames becomes 88."
+    },
+    {
+      "group": "Capture ring",
+      "address": "0x0808a92c",
+      "old": "00c00000",
+      "new": "00600000",
+      "what": "The steering's smoothed fill as the firmware starts it (copied to 0x2400009c at start-up): 192 frames becomes 96, the new target."
     },
     {
       "group": "Feedback",
-      "address": "0x0806526c",
+      "address": "0x08065b98",
       "old": "00222a48",
-      "new": "7af068fe",
-      "what": "Playback stream start (SET_INTERFACE to alt 1, where the firmware already resets the feedback to 48 kHz and the window's sums): \"movs r2, #0; ldr r0, =0x2400941c\" becomes a call to the routine at 0x080dff40, which also zeroes the feedback loop's integrator (0x24009418). The official firmware never clears it after boot, so a stall or freeze left it wound up through reconnects and every later stream asked for up to 146 Hz too much."
+      "new": "7af0d2f9",
+      "what": "Playback stream start (SET_INTERFACE to alt 1, where the firmware already resets the feedback to 48 kHz and the window's sums): \"movs r2, #0; ldr r0, =0x2400950c\" becomes a call to the routine at 0x080dff40, which also zeroes the feedback loop's integrator (0x24009508). The official firmware never clears it after boot, so a stall or freeze left it wound up through reconnects and every later stream asked for up to 146 Hz too much."
     },
     {
       "group": "Feedback",
-      "address": "0x08065d16",
+      "address": "0x0806668a",
       "old": "284c2368",
-      "new": "7af01df9",
-      "what": "Feedback window, the integrator update (\"ldr r4, =0x24009418; ldr r3, [r4]\", then \"add.w r3, r3, r6, asr #3\"): the loads go through the routine at 0x080dff54, which holds the integrator in a window that ends with fewer than 32 frames in the playback ring (the host not sending: a stall, a freeze, a stream left open)."
+      "new": "79f063fc",
+      "what": "Feedback window, the integrator update (\"ldr r4, =0x24009508; ldr r3, [r4]\", then \"add.w r3, r3, r6, asr #3\"): the loads go through the routine at 0x080dff54, which holds the integrator in a window that ends with fewer than 32 frames in the playback ring (the host not sending: a stall, a freeze, a stream left open)."
     },
     {
       "group": "Feedback",
       "address": "0x080dff40",
       "old": "000000000000000000000000000000000000",
-      "new": "49f21840c2f200400022026000f104007047",
+      "new": "49f20850c2f200400022026000f104007047",
       "code": [
-        "movw r0, #0x9418",
+        "movw r0, #0x9508",
         "movt r0, #0x2400",
         "movs r2, #0",
         "str r2, [r0]",
         "add.w r0, r0, #4",
         "bx lr"
       ],
-      "what": "New routine: r2 = 0, the integrator = 0, r0 = 0x2400941c (the feedback value), as the code it is called from expects; the flags as \"movs r2, #0\" left them."
+      "what": "New routine: r2 = 0, the integrator = 0, r0 = 0x2400950c (the feedback value), as the code it is called from expects; the flags as \"movs r2, #0\" left them."
     },
     {
       "group": "Feedback",
       "address": "0x080dff54",
       "old": "00000000000000000000000000000000000000000000",
-      "new": "49f21844c2f200442368b1f5b07fc8bfa3ebe6037047",
+      "new": "49f20854c2f200442368b1f5b07fc8bfa3ebe6037047",
       "code": [
-        "movw r4, #0x9418",
+        "movw r4, #0x9508",
         "movt r4, #0x2400",
         "ldr r3, [r4]",
         "cmp.w r1, #0x160",
@@ -193,7 +222,7 @@
     },
     {
       "group": "Feedback",
-      "address": "0x08065d1e",
+      "address": "0x08066692",
       "old": "b3f5967f",
       "new": "b3f1280f",
       "asm_old": "cmp.w r3, #0x12c",
@@ -202,7 +231,7 @@
     },
     {
       "group": "Feedback",
-      "address": "0x08065d24",
+      "address": "0x08066698",
       "old": "13f5967f",
       "new": "13f1280f",
       "asm_old": "cmn.w r3, #0x12c",
@@ -211,7 +240,7 @@
     },
     {
       "group": "Feedback",
-      "address": "0x08065d4c",
+      "address": "0x080666c0",
       "old": "4ff49671",
       "new": "4ff02801",
       "asm_old": "mov.w r1, #0x12c",
@@ -220,31 +249,31 @@
     },
     {
       "group": "Feedback",
-      "address": "0x08065dbc",
+      "address": "0x08066730",
       "old": "d4feffff",
       "new": "d8ffffff",
-      "what": "The value it is held at below the limit (a literal, loaded only at 0x08065d2a): -300 becomes -40."
+      "what": "The value it is held at below the limit (a literal, loaded only at 0x0806669e): -300 becomes -40."
     },
     {
       "group": "Descriptors",
-      "address": "0x0808a006",
+      "address": "0x0808a9b2",
       "old": "4001",
       "new": "2601",
       "what": "Playback endpoint 0x01: wMaxPacketSize 320 -> 294 (49 frames, the most a packet carries). Less time reserved on a USB 2 hub's transaction translator. The firmware itself accepts up to 1024."
     },
     {
       "group": "Descriptors",
-      "address": "0x0808a043",
+      "address": "0x0808a9ef",
       "old": "4001",
       "new": "2601",
-      "what": "Capture endpoint 0x82: wMaxPacketSize 320 -> 294, the size the firmware already opens it with (0x126 at 0x08065162)."
+      "what": "Capture endpoint 0x82: wMaxPacketSize 320 -> 294, the size the firmware already opens it with (0x126 at 0x08065a8e)."
     },
     {
       "group": "Descriptors",
-      "address": "0x0807623c",
+      "address": "0x08076be4",
       "old": "1301",
-      "new": "6201",
-      "what": "Device release (bcdDevice) 1.13 -> 1.62, so a host can tell the patched firmware, and each patch build, from the official one."
+      "new": "6401",
+      "what": "Device release (bcdDevice) 1.13 -> 1.64, so a host can tell the patched firmware, and each patch build, from the official one."
     }
   ]
 }

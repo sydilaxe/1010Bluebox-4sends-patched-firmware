@@ -1,7 +1,7 @@
 # The metrics add-on
 
 Counters inside the bluebox, read by the host over USB while audio runs. It's an **add-on**: it goes on
-top of the patch (1.1.5) and comes off again, leaving the patched file byte for byte.
+top of the patch (1.2.0) and comes off again, leaving the patched file byte for byte.
 
 | | |
 |---|---|
@@ -9,13 +9,13 @@ top of the patch (1.1.5) and comes off again, leaving the patched file byte for 
 | Source | [tools/metrics_asm.py](../tools/metrics_asm.py) (assembles the routines; needs keystone) |
 | Tests | [tests/test_addons.py](../tests/test_addons.py): every routine run on an emulated Cortex-M |
 | Host tool | [host/bbstat.c](../host/bbstat.c) |
-| `bcdDevice` | 1.63 with the add-on, 1.62 without |
+| `bcdDevice` | 1.65 with the add-on, 1.64 without |
 
 ## Putting it on and taking it off
 
 ```bash
 python3 patch_bluebox.py BLUEBOX.BIN --addon metrics -o metrics/BLUEBOX.BIN    # official or patched -> + metrics
-python3 patch_bluebox.py metrics/BLUEBOX.BIN -o patched/BLUEBOX.BIN            # take it off: patch 1.1.5 again
+python3 patch_bluebox.py metrics/BLUEBOX.BIN -o patched/BLUEBOX.BIN            # take it off: patch 1.2.0 again
 python3 patch_bluebox.py metrics/BLUEBOX.BIN --restore -o official/BLUEBOX.BIN # all the way back
 ```
 
@@ -53,7 +53,7 @@ On firmware without the add-on the request stalls (EPIPE).
 - **In the audio path:** a few loads, adds and stores per event: per 0.67 ms engine block about 40
   instructions (two cycle-counter reads), per capture packet about 12, per capture write about 15.
   Against the M7's 400 MHz (measured: see below) that's well under 0.1 %.
-- **Memory:** 0x2404c000–0x2404c1ac, above the main stack's top (0x2404b6b8), which nothing uses after
+- **Memory:** 0x2404c000–0x2404c1ac, above the main stack's top (0x2404b7b0), which nothing uses after
   boot (the start-up code's first stack is at 0x24050000 and is left within microseconds). No firmware
   code refers to it (a test checks both cores' images).
 
@@ -63,18 +63,18 @@ On firmware without the add-on the request stalls (EPIPE).
 |---|---|---|
 | 0 | magic `BBM1` (0x314D4242) | |
 | 1 | layout (low 16 bits, 1) and length in bytes (high 16, 172) | |
-| 2 | ms since boot | HAL tick `0x2400910c` |
-| 3 | sample rate the host set | `0x240001d4` |
-| 4 | feedback value, 10.14 (frames a ms × 16384); Hz = value × 1000 / 16384 | `0x2400941c` |
-| 5 | feedback loop integrator (signed, ±300, ±40 from patch 1.1.4; patch 1.1.2 clears it at each stream start) | `0x24009418` |
-| 6 | playback packet trend (signed: +1 a frame long, −1 short) | `0x24009414` |
-| 7 | engine blocks played as silence (playback ring short): **this 1.6 s window** | `0x24009490` |
-| 8 | OUT packets dropped, ring full: **this 1.6 s window** | `0x240094b8` |
-| 9, 10 | playback fill low, high, frames: this window | `0x240001cc`, `0x240094b4` |
-| 11 | capture IN incomplete: this window | `0x240094c0` |
-| 12 | feedback IN incomplete: this window | `0x240094c8` |
-| 13–16 | playback ring: write, read (bytes), alt setting, running | ring at `0x240001d8` |
-| 17–20 | capture ring: the same (all 0 before the first stream) | ring at `0x240001dc` |
+| 2 | ms since boot | HAL tick `0x240091f8` |
+| 3 | sample rate the host set | `0x240001d8` |
+| 4 | feedback value, 10.14 (frames a ms × 16384); Hz = value × 1000 / 16384 | `0x2400950c` |
+| 5 | feedback loop integrator (signed, ±300, ±40 from patch 1.1.4; patch 1.1.2 clears it at each stream start) | `0x24009508` |
+| 6 | playback packet trend (signed: +1 a frame long, −1 short) | `0x24009504` |
+| 7 | engine blocks played as silence (playback ring short): **this 1.6 s window** | `0x24009588` |
+| 8 | OUT packets dropped, ring full: **this 1.6 s window** | `0x240095b0` |
+| 9, 10 | playback fill low, high, frames: this window | `0x240001d0`, `0x240095ac` |
+| 11 | capture IN incomplete: this window | `0x240095b8` |
+| 12 | feedback IN incomplete: this window | `0x240095c0` |
+| 13–16 | playback ring: write, read (bytes), alt setting, running | ring at `0x240001dc` |
+| 17–20 | capture ring: the same (all 0 before the first stream) | ring at `0x240001e0` |
 | 21 | connections since power-on (SET_CONFIGURATION) | add-on |
 | 22, 23 | capture audio dropped, ring full: bytes, writes | add-on |
 | 24 | capture trims (backlog skipped to 96 frames) | add-on |
@@ -106,14 +106,14 @@ means the engine itself stalled: that tells a stall inside the bluebox from one 
 
 | Where | What |
 |---|---|
-| `0x0806545a` | capture IN handler: the trim routine is now the add-on's, which also records the fill |
-| `0x08065e0c` | capture ring writer: enters through a drop counter |
-| `0x08040ff4`, `0x0804101c` | engine loop: around the block's work, cycle counter (DWT, enabled by the firmware at boot) |
-| `0x08065cbc` | the feedback loop's 1.6 s window, just before it clears its counters |
-| `0x0806432c` | standard device request handler, where vendor requests go to the class: the metrics request is answered here |
-| `0x080761f8`, `0x0807621c` | audio class table: Init (clear counters, then the official Init) and IsoOUTIncomplete (count; the official one is empty) |
+| `0x08065d74` | capture IN handler: the trim routine is now the add-on's, which also records the fill |
+| `0x08066780` | capture ring writer: enters through a drop counter |
+| `0x08041010`, `0x0804104e` | engine loop: around the block's work, cycle counter (DWT, enabled by the firmware at boot) |
+| `0x08066630` | the feedback loop's 1.6 s window, just before it clears its counters |
+| `0x08064bf8` | standard device request handler, where vendor requests go to the class: the metrics request is answered here |
+| `0x08076ba0`, `0x08076bc4` | audio class table: Init (clear counters, then the official Init) and IsoOUTIncomplete (count; the official one is empty) |
 
-The code is in the empty gap at 0x080dfa00–0x080dfcf0. The patch's own capture routine at 0x080dff10
+The code is in the empty gap at 0x080dfa00–0x080dfd04. The patch's own capture routine at 0x080dff10
 stays where it is, unused while the add-on is on.
 
 Things the routines are careful about (and the tests check):

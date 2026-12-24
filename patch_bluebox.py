@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lower USB audio latency on the 1010music bluebox desktop, firmware 1.5.2 (shows 1.5.4u once patched).
+"""Lower USB audio latency on the 1010music bluebox desktop, firmware 1.5.5 (shows 1.5.5u once patched).
 
 Unofficial; not made, endorsed or supported by 1010music. Keep your original BLUEBOX.BIN.
 
@@ -8,7 +8,7 @@ Unofficial; not made, endorsed or supported by 1010music. Keep your original BLU
     python3 patch_bluebox.py patched/BLUEBOX.BIN --restore --output original/BLUEBOX.BIN
     python3 patch_bluebox.py BLUEBOX.BIN --addon metrics --output metrics/BLUEBOX.BIN
 
-Only the official desktop 1.5.2 file is patched, and only this patch's output is restored; restoring
+Only the official desktop 1.5.5 file is patched, and only this patch's output is restored; restoring
 gives the official file back byte for byte. Add-ons (addons/*.json) go on top of the patch: a file with
 an add-on can be turned into the plain patched file, or the official one, and back. What changes, and
 why: patches.json, addons/ and docs/.
@@ -150,7 +150,7 @@ def describe_full(found, manifest, addons):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="bluebox desktop 1.5.2: lower USB audio latency (unofficial)")
+    ap = argparse.ArgumentParser(description="bluebox desktop 1.5.5: lower USB audio latency (unofficial)")
     ap.add_argument("firmware", help="BLUEBOX.BIN")
     ap.add_argument("--output", "-o", help="where to write the new BLUEBOX.BIN")
     ap.add_argument("--restore", action="store_true", help="turn a patched file back into the official one")

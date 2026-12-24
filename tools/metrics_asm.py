@@ -5,7 +5,7 @@
     python3 tools/metrics_asm.py --write    # rebuilds addons/metrics.json's code, table and hooks
 
 The routines go in the empty gap at CODE. The counters live in RAM at STATS, above the main stack's top
-(0x2404b6b8), which nothing uses after boot; the reply for the host is built at REPLY. The layout of
+(0x2404b7b0), which nothing uses after boot; the reply for the host is built at REPLY. The layout of
 both is in docs/metrics.md; keep the two in step.
 """
 import json
@@ -30,17 +30,17 @@ MAGIC = 0x314D4242  # "BBM1"
 
 # Firmware words copied into the reply as they are
 FIRMWARE_WORDS = [
-    0x2400910C,  # HAL tick, ms since boot
-    0x240001D4,  # sample rate the host set
-    0x2400941C,  # feedback value sent on EP 0x81 (10.14 << 0)
-    0x24009418,  # feedback loop integrator
-    0x24009414,  # playback packet trend (+1 long, -1 short)
-    0x24009490,  # engine blocks played as silence (playback ring short)
-    0x240094B8,  # OUT packets dropped, ring full (this 1.6 s window)
-    0x240001CC,  # playback fill minimum, frames (this window)
-    0x240094B4,  # playback fill maximum, frames (this window)
-    0x240094C0,  # capture IN incomplete (this window)
-    0x240094C8,  # feedback IN incomplete (this window)
+    0x240091F8,  # HAL tick, ms since boot
+    0x240001D8,  # sample rate the host set
+    0x2400950C,  # feedback value sent on EP 0x81 (10.14 << 0)
+    0x24009508,  # feedback loop integrator
+    0x24009504,  # playback packet trend (+1 long, -1 short)
+    0x24009588,  # engine blocks played as silence (playback ring short)
+    0x240095B0,  # OUT packets dropped, ring full (this 1.6 s window)
+    0x240001D0,  # playback fill minimum, frames (this window)
+    0x240095AC,  # playback fill maximum, frames (this window)
+    0x240095B8,  # capture IN incomplete (this window)
+    0x240095C0,  # feedback IN incomplete (this window)
 ]
 
 def hi(v): return v >> 16
@@ -50,32 +50,40 @@ S = f"movw {{r}}, #{lo(STATS):#x}; movt {{r}}, #{hi(STATS):#x}"
 
 ROUTINES = []  # (name, source); assembled one after another from CODE
 
+# Called in place of "ldr.w lr, =0x2400951c", just before the official steering reads the ring: r0 = the
+# ring, r7 = its smoothed fill; r2, r4 and r5 are in use, r1, r3, r6 and ip are free.
 ROUTINES.append(("cap_in", f"""
-    ldrd r2, r6, [r0, #0x10]
-    subs.w ip, r2, r6
+    mov ip, lr
+    ldrd r1, r6, [r0, #0x10]
+    subs r3, r1, r6
     it mi
-    addmi.w ip, ip, #0x900
-    {S.format(r='r1')}
-    cmp.w ip, #0x480
+    addmi.w r3, r3, #0x900
+    cmp.w r3, #0x480
     ble cap_in_stats
-    subs.w r6, r2, #0x240
+    subs.w r3, r1, #0x240
     it mi
-    addmi.w r6, r6, #0x900
-    str r6, [r0, #0x14]
-    mov.w ip, #0x240
-    ldr r7, [r1, #{O['TRIMS']}]
-    adds r7, #1
-    str r7, [r1, #{O['TRIMS']}]
+    addmi.w r3, r3, #0x900
+    str r3, [r0, #0x14]
+    mov.w r3, #0x6000
+    str r3, [r7]
+    {S.format(r='r1')}
+    ldr r6, [r1, #{O['TRIMS']}]
+    adds r6, #1
+    str r6, [r1, #{O['TRIMS']}]
+    mov.w r3, #0x240
 cap_in_stats:
-    ldr r7, [r1, #{O['CAP_MIN']}]
-    cmp ip, r7
+    {S.format(r='r1')}
+    ldr r6, [r1, #{O['CAP_MIN']}]
+    cmp r3, r6
     it lo
-    strlo.w ip, [r1, #{O['CAP_MIN']}]
-    ldr r7, [r1, #{O['CAP_MAX']}]
-    cmp ip, r7
+    strlo r3, [r1, #{O['CAP_MIN']}]
+    ldr r6, [r1, #{O['CAP_MAX']}]
+    cmp r3, r6
     it hi
-    strhi.w ip, [r1, #{O['CAP_MAX']}]
-    bx lr
+    strhi r3, [r1, #{O['CAP_MAX']}]
+    movw lr, #0x951c
+    movt lr, #0x2400
+    bx ip
 """))
 
 ROUTINES.append(("cap_write", f"""
@@ -100,7 +108,7 @@ cap_write_free:
     adds r6, #1
     str r6, [r5, #{O['CAP_DROP_EVENTS']}]
 cap_write_done:
-    b.w #0x08065e10
+    b.w #0x08066784
 """))
 
 ROUTINES.append(("block_start", f"""
@@ -124,13 +132,13 @@ ROUTINES.append(("block_start", f"""
     strhi.w ip, [r4, #{O['PERIOD_MAX']}]
 block_start_done:
     pop {{r4, r5}}
-    b.w #0x0804c248
+    b.w #0x0804c3a0
 """))
 
 ROUTINES.append(("block_mix", f"""
     {S.format(r='ip')}
     str.w lr, [ip, #{O['SAVED_LR']}]
-    bl #0x0804c34c
+    bl #0x0804c4b0
     {S.format(r='ip')}
     movw r3, #0x1004
     movt r3, #0xe000
@@ -163,8 +171,8 @@ def add_window(src, off):
 
 ROUTINES.append(("window", f"""
     push {{r0, r1, r3, r4}}
-    {S.format(r='r0')}{add_window(0x240094B8, O['OUT_DROPS'])}{add_window(0x240094C0, O['CAP_INCOMPLETE'])}{add_window(0x240094C8, O['FB_INCOMPLETE'])}
-    movw r1, #0x01cc
+    {S.format(r='r0')}{add_window(0x240095B0, O['OUT_DROPS'])}{add_window(0x240095B8, O['CAP_INCOMPLETE'])}{add_window(0x240095C0, O['FB_INCOMPLETE'])}
+    movw r1, #0x01d0
     movt r1, #0x2400
     ldr r1, [r1]
     str r1, [r0, #{O['PLAY_MIN_LAST']}]
@@ -172,7 +180,7 @@ ROUTINES.append(("window", f"""
     cmp r1, r3
     it lo
     strlo r1, [r0, #{O['PLAY_MIN']}]
-    movw r1, #0x94b4
+    movw r1, #0x95ac
     movt r1, #0x2400
     ldr r1, [r1]
     str r1, [r0, #{O['PLAY_MAX_LAST']}]
@@ -226,13 +234,13 @@ class_init_zero:
     str r2, [r3, #{O['CAP_MIN']}]
     movw r2, #9999
     str r2, [r3, #{O['PLAY_MIN']}]
-    b.w #0x08064f68
+    b.w #0x08065894
 """))
 
 ROUTINES.append(("vendor_request", f"""
     cmp r2, #0x40
     beq vendor_type
-    b.w #0x08064330
+    b.w #0x08064bfc
 vendor_type:
     ldrb r2, [r1]
     cmp r2, #0xc0
@@ -241,7 +249,7 @@ vendor_type:
     cmp r2, #{VENDOR_REQUEST:#x}
     beq vendor_ours
 vendor_other:
-    b.w #0x08064388
+    b.w #0x08064c54
 vendor_ours:
     push {{r4, r5, r6, lr}}
     mov r6, r1
@@ -264,7 +272,7 @@ vendor_words:
     str r2, [r1], #4
     subs r3, #1
     bne vendor_words
-    movw r0, #0x01d8
+    movw r0, #0x01dc
     movt r0, #0x2400
     ldr r2, [r0]
     bl ring_copy
@@ -299,7 +307,7 @@ vendor_send:
     mov r1, r4
     mov r0, r5
     pop {{r4, r5, r6, lr}}
-    b.w #0x080649a8
+    b.w #0x08065274
 ring_copy:
     cbz r2, ring_copy_none
     ldr r3, [r2, #0x10]
@@ -352,14 +360,14 @@ def listing(addr, code):
 
 # Hook sites: address -> (kind, routine). "bl"/"b.w" are Thumb branches; "ptr" is a table entry.
 HOOKS = {
-    0x0806545A: ("bl", "cap_in"),
-    0x08065E0C: ("b.w", "cap_write"),
-    0x08040FF4: ("bl", "block_start"),
-    0x0804101C: ("bl", "block_mix"),
-    0x08065CBC: ("bl", "window"),
-    0x0806432C: ("b.w", "vendor_request"),
-    0x080761F8: ("ptr", "class_init"),
-    0x0807621C: ("ptr", "iso_out_incomplete"),
+    0x08065D74: ("bl", "cap_in"),
+    0x08066780: ("b.w", "cap_write"),
+    0x08041010: ("bl", "block_start"),
+    0x0804104E: ("bl", "block_mix"),
+    0x08066630: ("bl", "window"),
+    0x08064BF8: ("b.w", "vendor_request"),
+    0x08076BA0: ("ptr", "class_init"),
+    0x08076BC4: ("ptr", "iso_out_incomplete"),
 }
 
 
@@ -388,7 +396,7 @@ def write(path):
                   what=w) for (n, a, c), w in zip(blobs, whats)]
     added.append(dict(group="Metrics", address=f"{table_at:#010x}", old="00" * len(table), new=table.hex(),
                       what=table_what))
-    first = [p for p in keep if int(p["address"], 16) == 0x0806545A]
+    first = [p for p in keep if int(p["address"], 16) == 0x08065D74]
     addon["patches"] = first + added + [p for p in keep if p not in first]
     with open(path, "w") as f:
         json.dump(addon, f, indent=2, ensure_ascii=False)

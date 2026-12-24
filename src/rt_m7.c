@@ -84,23 +84,23 @@ _Static_assert(sizeof(struct event) == 0x18, "event");
 _Static_assert(sizeof(struct rt_state) <= 0xc00, "state fits its RAM");
 
 #define FW(type, addr) ((type)((addr) | 1u))
-#define bus_at      FW(struct bus *(*)(void *, unsigned), 0x0805331cu)
-#define queue_of    FW(void *(*)(void *, unsigned), 0x080532d4u)
-#define queue_next  FW(int (*)(void *, unsigned, struct event *), 0x0804e1b8u)
-#define send_add    FW(void (*)(struct send *, struct bus *, struct bus *), 0x08052198u)
-#define send_set    FW(void (*)(struct send *, float), 0x0805211cu)
-#define send_curve  FW(float (*)(float), 0x08056830u)
-#define bus_reset   FW(void (*)(struct bus *), 0x0804cd34u)
-#define bus_size    FW(void (*)(struct bus *, unsigned), 0x0804cd28u)
-#define bus_frames  FW(unsigned (*)(struct bus *), 0x0804cd40u)
-#define fcopy       FW(void (*)(const float *, unsigned, float *), 0x08055c5cu)
-#define out_process FW(unsigned (*)(uint8_t *, void *), 0x0804e21cu)
-#define in_process  FW(unsigned (*)(uint8_t *, void *), 0x0804d1d8u)
-#define in_bus      FW(struct bus *(*)(void *, unsigned), 0x08053330u)
-#define ring_fill   FW(int (*)(const void *), 0x08065ddcu)
+#define bus_at      FW(struct bus *(*)(void *, unsigned), 0x080534f4u)
+#define queue_of    FW(void *(*)(void *, unsigned), 0x080534acu)
+#define queue_next  FW(int (*)(void *, unsigned, struct event *), 0x0804e348u)
+#define send_add    FW(void (*)(struct send *, struct bus *, struct bus *), 0x0805236cu)
+#define send_set    FW(void (*)(struct send *, float), 0x080522f0u)
+#define send_curve  FW(float (*)(float), 0x08056998u)
+#define bus_reset   FW(void (*)(struct bus *), 0x0804cec4u)
+#define bus_size    FW(void (*)(struct bus *, unsigned), 0x0804ceb8u)
+#define bus_frames  FW(unsigned (*)(struct bus *), 0x0804ced0u)
+#define fcopy       FW(void (*)(const float *, unsigned, float *), 0x08055dc4u)
+#define out_process FW(unsigned (*)(uint8_t *, void *), 0x0804e3acu)
+#define in_process  FW(unsigned (*)(uint8_t *, void *), 0x0804d368u)
+#define in_bus      FW(struct bus *(*)(void *, unsigned), 0x08053508u)
+#define ring_fill   FW(int (*)(const void *), 0x08066750u)
 
-#define PB_RING     (*(void *volatile *)0x240001d8u)  /* the USB playback ring */
-#define PB_SILENT   (*(volatile uint32_t *)0x24009490u) /* engine blocks played silent, this window */
+#define PB_RING     (*(void *volatile *)0x240001dcu)  /* the USB playback ring */
+#define PB_SILENT   (*(volatile uint32_t *)0x24009588u) /* engine blocks played silent, this window */
 #define PB_SHORT    48                /* frames: one USB packet */
 struct rt_state;
 static void fb_watch(struct rt_state *s);
@@ -257,8 +257,8 @@ int rt_usb(const uint8_t *obj, unsigned n, float *const *out)
     return -1;
 }
 
-/* At 0x0804c452, in place of "ldr.w r3, [r6, #0x500]" (USB Send): r6 is the audio object + 0x1000,
- * r7 the frames, r4 the buffer table. r3 = USB Send as before, or, for the USB bus, on at 0x0804c47a
+/* At 0x0804c5b6, in place of "ldr.w r3, [r6, #0x500]" (USB Send): r6 is the audio object + 0x1000,
+ * r7 the frames, r4 the buffer table. r3 = USB Send as before, or, for the USB bus, on at 0x0804c5de
  * past the stock copy. */
 __attribute__((naked)) void rt_usb_hook(void)
 {
@@ -272,7 +272,7 @@ __attribute__((naked)) void rt_usb_hook(void)
         "pop {r0, r1, r2, r3, r12, lr}\n"
         "cmn r3, #1\n"
         "bne 1f\n"
-        "ldr lr, =0x0804c47b\n"
+        "ldr lr, =0x0804c5df\n"
         "1:\n"
         "bx lr\n"
         ".ltorg\n");
@@ -304,7 +304,7 @@ unsigned rt_in(uint8_t *node, void *ctx)
     return in_process(node, ctx);
 }
 
-/* In the input node's copy loop, in place of "bl 0x08053330" (an input port's bus): USB_PORT is ours. */
+/* In the input node's copy loop, in place of "bl 0x08053508" (an input port's bus): USB_PORT is ours. */
 struct bus *rt_in_port(void *ctx, unsigned port)
 {
     if (port != USB_PORT)
@@ -315,7 +315,7 @@ struct bus *rt_in_port(void *ctx, unsigned port)
     return &s->usbin;
 }
 
-/* USB Rcv (0x0804c6a4), where it reads its switch (r3 = the audio object + 0x1000): with USB In on,
+/* USB Rcv (0x0804c808), where it reads its switch (r7 = the audio object + 0x1000): with USB In on,
  * on, whatever USB Rcv says. */
 unsigned rt_rcv_on(const uint8_t *obj)
 {
@@ -341,29 +341,29 @@ unsigned rt_rcv_port(const uint8_t *obj, unsigned n, float **table)
     return 0;
 }
 
-/* At 0x0804c6c0, in place of "ldrb.w r4, [r3, #0x4f7]". */
+/* At 0x0804c818, in place of "ldrb.w r4, [r7, #0x4f7]". */
 __attribute__((naked)) void rt_rcv_on_hook(void)
 {
     __asm volatile(
         "push {r0, r1, r2, r3, r12, lr}\n"
-        "mov r0, r3\n"
+        "mov r0, r7\n"
         "bl rt_rcv_on\n"
         "mov r4, r0\n"
         "pop {r0, r1, r2, r3, r12, lr}\n"
         "bx lr\n");
 }
 
-/* At 0x0804c6e4, in place of "ldrh.w r2, [r3, #0x4f8]" (which channels): with USB In on, both. */
+/* At 0x0804c84a, in place of "ldrh.w r4, [r7, #0x4f8]" (which channels): with USB In on, both. */
 __attribute__((naked)) void rt_rcv_mask_hook(void)
 {
     __asm volatile(
-        "ldrh.w r2, [r3, #0x4f8]\n"
+        "ldrh.w r4, [r7, #0x4f8]\n"
         "push {r0}\n"
         "ldr r0, =%[rcv_on]\n"
         "ldr r0, [r0]\n"
         "cmp r0, #0\n"
         "it ne\n"
-        "movne r2, #3\n"
+        "movne r4, #3\n"
         "pop {r0}\n"
         "bx lr\n"
         ".ltorg\n"
@@ -371,16 +371,16 @@ __attribute__((naked)) void rt_rcv_mask_hook(void)
         : [rcv_on] "i"(RT_STATE + __builtin_offsetof(struct rt_state, rcv_on)));
 }
 
-/* At 0x0804c6fa, in place of "ldr.w r1, [r3, #0x4fc]" (r6 = frames, the routine's sp = ours + 24). */
+/* At 0x0804c854, in place of "ldr.w r8, [r7, #0x4fc]" (r6 = frames, the routine's sp = ours + 24). */
 __attribute__((naked)) void rt_rcv_port_hook(void)
 {
     __asm volatile(
         "push {r0, r1, r2, r3, r12, lr}\n"
-        "mov r0, r3\n"
+        "mov r0, r7\n"
         "mov r1, r6\n"
         "add r2, sp, #24\n"
         "bl rt_rcv_port\n"
-        "str r0, [sp, #4]\n"
+        "mov r8, r0\n"
         "pop {r0, r1, r2, r3, r12, lr}\n"
         "bx lr\n");
 }
@@ -410,7 +410,7 @@ void rt_phones(const float *src, unsigned n, float *dst, float *const *out)
     s->fresh = 0;
 }
 
-/* Every event from the screens core, as the engine's loop hands it to the router (0x08051a8c), before
+/* Every event from the screens core, as the engine's loop hands it to the router (0x08051c4c), before
  * it is queued. A node's queue holds 64 events and drops the rest silently: loading a project sends
  * far more than that in one go, so the queue alone can lose ours (USB In stayed OFF after power-on). */
 void rt_route(const struct event *e)
@@ -418,7 +418,7 @@ void rt_route(const struct event *e)
     rt_event(state(), e);
 }
 
-/* At 0x0804c37c, in place of "bl 0x08051a8c" (r0 the graph, r1 the event): rt_route, then the router. */
+/* At 0x0804c4e0, in place of "bl 0x08051c4c" (r0 the graph, r1 the event): rt_route, then the router. */
 __attribute__((naked)) void rt_route_hook(void)
 {
     __asm volatile(
@@ -426,7 +426,7 @@ __attribute__((naked)) void rt_route_hook(void)
         "mov r0, r1\n"
         "bl rt_route\n"
         "pop {r0, r1, r2, r3, r12, lr}\n"
-        "ldr r12, =0x08051a8d\n"
+        "ldr r12, =0x08051c4d\n"
         "bx r12\n"
         ".ltorg\n");
 }
@@ -444,7 +444,7 @@ static void fb_watch(struct rt_state *s)
         s->fb_hold = 1;
 }
 
-/* At 0x08065d16 (the feedback window's end, in the USB interrupt), in place of the patch's
+/* At 0x0806668a (the feedback window's end, in the USB interrupt), in place of the patch's
  * "bl 0x080dff54": r4 = the integrator's address, r3 = its value; less the step the next instruction
  * adds (r6 >> 3), so it stays as it was, when the ring's free space (r1, frames) is over 352 (the host
  * not sending, as 0x080dff54) or this window ran short. Then a new window starts. */
@@ -452,7 +452,7 @@ __attribute__((naked)) void rt_fb_integ_hook(void)
 {
     __asm volatile(
         "push {r0, r1}\n"
-        "movw r4, #0x9418\n"
+        "movw r4, #0x9508\n"
         "movt r4, #0x2400\n"
         "ldr r3, [r4]\n"
         "ldr r0, =%[hold]\n"
@@ -473,7 +473,7 @@ __attribute__((naked)) void rt_fb_integ_hook(void)
         : [hold] "i"(RT_STATE + __builtin_offsetof(struct rt_state, fb_hold)));
 }
 
-/* At 0x0804fd96, in place of "movs r1, #0xd; mov r0, r7": r6 is the mixer, r7 the context. */
+/* At 0x0804ff46, in place of "movs r1, #0xd; mov r0, r7": r6 is the mixer, r7 the context. */
 __attribute__((naked)) void rt_mix_hook(void)
 {
     __asm volatile(
@@ -487,15 +487,15 @@ __attribute__((naked)) void rt_mix_hook(void)
         "bx lr\n");
 }
 
-/* At 0x08051f74, in place of "bl copy": r6 is the final stage's buffer table. */
+/* At 0x0805214c, in place of "bl copy": r5 is the final stage's buffer table. */
 __attribute__((naked)) void rt_phones_hook(void)
 {
     __asm volatile(
-        "mov r3, r6\n"
+        "mov r3, r5\n"
         "b rt_phones\n");
 }
 
-/* At 0x0804f9a6, in place of "vldr s1, [r4, #0x30]": the strip routine picks the level it reports to
+/* At 0x0804fb56, in place of "vldr s1, [r4, #0x30]": the strip routine picks the level it reports to
  * the screens for the send the MIXER page shows (mixer +0xe6c, set by the page). For ids it doesn't
  * know it reports +0x30; for CUE B (and the USB send), report the track's value instead, so the page's faders follow
  * it. r4 is the strip, r8 the mixer, the strip's index is the u16 at the routine's sp + 0x14.

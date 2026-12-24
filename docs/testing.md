@@ -1,19 +1,22 @@
 # Testing on a bluebox
 
 The patch is checked by disassembly and by tests on the file. The open question is how the bluebox
-behaves with 2 ms of buffer instead of 4, on a real host. Each step below compares the official 1.5.2
+behaves with 2 ms of buffer instead of 4, on a real host. Each step below compares the official 1.5.5
 with the patched firmware on the same host, the same cable and the same settings.
 
 ## Before you start
 
 - Keep the official `BLUEBOX.BIN` and back up your projects.
-- `--check` on both files: the official one is named as official, the patched one as 1.5.4u.
+- `--check` on both files: the official one is named as official, the patched one as 1.5.5u.
 
 ## 1. It boots and looks right
 
-- The start-up screen and the TOOLS screen read **1.5.4u**.
-- Option lists that count `OFF 1 2 3 4 5 6` still show the `2`, and so does the keypad.
+- The start-up screen and the TOOLS screen read **1.5.5u**.
+- Option lists that count `OFF 1 2 3 4 5 6` still show the `5`.
 - A project loads, plays, records to the SD card, and MIDI in/out works as before.
+
+- **SD card:** record several tracks at once over existing takes, stop and start again quickly, and copy files in
+  microSD Mode. These are what 1010music changed in 1.5.5; the patch doesn't touch that code.
 
 ## 2. Latency (round trip)
 
@@ -25,7 +28,7 @@ With BrickIO Probe: loop out 1 to in 1 and compare the round trip less ALSA's bu
 "remainder") with the official firmware's.
 
 Expected: 1.0 takes about 2 ms off (the playback ring). 1.1 should take up to **~8 ms** off in all
-(the capture ring no longer sits full). `lsusb -v` should show `bcdDevice 1.62` and
+(the capture ring no longer sits full). `lsusb -v` should show `bcdDevice 1.64` and
 `wMaxPacketSize 0x0126` on both audio endpoints.
 
 ## 3. Stability
@@ -128,7 +131,7 @@ host's side.
 
 | `bcdDevice` | Build |
 |---|---|
-| 1.13 | official 1.5.2 |
+| 1.13 | official 1.5.2 and 1.5.5 |
 | 1.53 | 1.5.3u, patch 1.1.0 |
 | 1.54 | 1.5.3u, patch 1.1.1 (same audio changes as 1.1.0) |
 | 1.55 | 1.5.3u, patch 1.1.1 + metrics add-on 1.0.0 |
@@ -140,6 +143,10 @@ host's side.
 | 1.61 | 1.5.3u, patch 1.1.4 + metrics add-on 1.0.1 |
 | 1.62 | 1.5.4u, patch 1.1.5 (the playback ring starts at its 144-frame target) |
 | 1.63 | 1.5.4u, patch 1.1.5 + metrics add-on 1.0.2 |
+| 1.64 | 1.5.5u, patch 1.2.0 (on the official 1.5.5) |
+| 1.65 | 1.5.5u, patch 1.2.0 + metrics add-on 1.1.0 |
+| 1.92 | 1.6SU, routing 0.5.0 on patch 1.2.0 (on the official 1.5.5) |
+| 1.93 | 1.6SU, routing 0.5.0 + metrics add-on 1.1.0 |
 
 Builds you make yourself with other changes keep the number they started from, so still label each
 run with the SHA-256 of the file you flashed.

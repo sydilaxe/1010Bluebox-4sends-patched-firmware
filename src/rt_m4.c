@@ -6,12 +6,12 @@
  *   under "cuemode".
  * - CUE B (0x1d9), a per-track send level with CUE's range (0-1000), saved as "aux1bsend". It lives
  *   in each track's settings, so the stock setter sends it with the track as target.
- * Project load resends every setting in those two sets by itself (0x08125630), so nothing more is
+ * Project load resends every setting in those two sets by itself (0x08125d68), so nothing more is
  * needed there.
  *
  * On the MIXER sends page, in CUE Mode Mono, pressing CUE while CUE is shown switches the faders to
  * CUE B (the button reads "CUE2"); pressing it again goes back to CUE. The page keeps CUE B as its
- * sends index 6, which the sends table (0x0814b7e8) maps to 0x1d9.
+ * sends index 6, which the sends table (0x0814bec0) maps to 0x1d9.
  *
  * On the TRACK page, in CUE Mode Mono, a tap on the CUE knob flips that knob between CUE and CUE2
  * (the tap still does what it did: the encoders move to that knob's row). The knob's own setting id is the state: the page's refresh
@@ -40,25 +40,25 @@
 #define ID_OUT2_MODE 0x18cu
 #define ID_OUT3 0x15fu
 #define CH_MAIN 0x0cu
-#define SETTINGS ((void *)0x300173d0u)
+#define SETTINGS ((void *)0x30017798u)
 #define TYPE_SEND 8u                  /* CUE's own type: a 0-1000 send level */
 
 #define FW(type, addr) ((type)((addr) | 1u))
-#define def_value   FW(void (*)(void *, unsigned, unsigned, const char *, int, int, const char *), 0x08134c8cu)
-#define def_list    FW(void (*)(void *, unsigned, const char *, const char *const *, int, const char *), 0x08134c38u)
-#define set_add     FW(void (*)(void *, unsigned, int), 0x0812028eu)
-#define get_setting FW(int (*)(void *, const uint16_t *, const uint16_t *, int *), 0x08121b50u)
-#define mixer_select FW(void (*)(uint8_t *, unsigned), 0x0812e2e0u)
-#define button_label FW(void (*)(void *, const char *), 0x0813820cu)
-#define button_lit  FW(void (*)(void *, unsigned), 0x08138220u)
-#define knob_event  FW(int (*)(uint8_t *, const uint16_t *), 0x08127e98u)
-#define knob_show   FW(void (*)(uint8_t *, unsigned, int, int), 0x08127b84u)
-#define arrow_range FW(void (*)(uint8_t *, unsigned, float, float), 0x081413cau)
-#define strip_arrow FW(void (*)(uint8_t *, unsigned), 0x0812d708u)
-#define arrow_set   FW(void (*)(uint8_t *, unsigned, float, int), 0x08141398u)
+#define def_value   FW(void (*)(void *, unsigned, unsigned, const char *, int, int, const char *), 0x081353c0u)
+#define def_list    FW(void (*)(void *, unsigned, const char *, const char *const *, int, const char *), 0x0813536cu)
+#define set_add     FW(void (*)(void *, unsigned, int), 0x081208a2u)
+#define get_setting FW(int (*)(void *, const uint16_t *, const uint16_t *, int *), 0x08122150u)
+#define mixer_select FW(void (*)(uint8_t *, unsigned), 0x0812ea18u)
+#define button_label FW(void (*)(void *, const char *), 0x081388dcu)
+#define button_lit  FW(void (*)(void *, unsigned), 0x081388f0u)
+#define knob_event  FW(int (*)(uint8_t *, const uint16_t *), 0x081285d0u)
+#define knob_show   FW(void (*)(uint8_t *, unsigned, int, int), 0x081282bcu)
+#define arrow_range FW(void (*)(uint8_t *, unsigned, float, float), 0x08141a9au)
+#define strip_arrow FW(void (*)(uint8_t *, unsigned), 0x0812de40u)
+#define arrow_set   FW(void (*)(uint8_t *, unsigned, float, int), 0x08141a68u)
 
 #define ID_CUE 0x15du
-#define UI_ROOT (*(uint8_t *volatile *)0x3000d9fcu)   /* the interface's pages, one allocation */
+#define UI_ROOT (*(uint8_t *volatile *)0x3000ddb0u)   /* the interface's pages, one allocation */
 #define TRACK_PAGE 0x2ae18u           /* the TRACK page in it */
 #define TRACK_CUE_KNOB 0xd6a8u        /* the TRACK page's CUE knob */
 #define TRACK_OUT3_KNOB 0xde48u       /* the TRACK page's OUT3 knob */
@@ -69,7 +69,7 @@
                                          moves the encoders to its row) */
 #define TRACK_BANK 0xebbcu            /* u32 in the TRACK page: the encoders' row, 1 = the sends row
                                          (FX1, FX2, CUE, OUT2, OUT3); a tap on a send knob in that row
-                                         does nothing on stock (0x08132e38) */
+                                         does nothing on stock (0x08133570) */
 #define BANK_SENDS 1u
 
 /* MIXER page object */
@@ -88,7 +88,7 @@ static const char *const usb_types[] = {"Pre Fader", "Post Fader"};
 static const char *const usb_sends[] = {"MAIN", "CUE", "OUT2", "BUS"};
 static const char *const usb_in_tracks[] = {"OFF", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"};
 
-/* At 0x08135fec, in place of the defs builder's last definition (0x117): makes it, then ours. */
+/* At 0x081366d2, in place of the defs builder's last definition (0x117): makes it, then ours. */
 void rt_defs(void *table, unsigned id, unsigned type, const char *label, int min, int max, const char *key)
 {
     def_value(table, id, type, label, min, max, key);
@@ -100,7 +100,7 @@ void rt_defs(void *table, unsigned id, unsigned type, const char *label, int min
     def_list(table, ID_USB_IN, "USB In:", usb_in_tracks, 13, "usbintrack");
 }
 
-/* At 0x08120534, the last of a track's defaults (0x173): then CUE B, off. */
+/* At 0x08120b48, the last of a track's defaults (0x173): then CUE B, off. */
 void rt_track_defaults(void *set, unsigned id, int value)
 {
     set_add(set, id, value);
@@ -108,7 +108,7 @@ void rt_track_defaults(void *set, unsigned id, int value)
     set_add(set, ID_USB, 0);
 }
 
-/* At 0x08120848, the last of MAIN's defaults (0x162): then CUE Mode, Stereo. */
+/* At 0x08120e5c, the last of MAIN's defaults (0x162): then CUE Mode, Stereo. */
 void rt_main_defaults(void *set, unsigned id, int value)
 {
     set_add(set, id, value);
@@ -166,7 +166,7 @@ static void cue_button(uint8_t *page, int cueb)
             button_lit(b + row * ROW_SIZE, 1);
 }
 
-/* At 0x0812e6a4, the page's setup reselecting what was selected (and from rt_select_button). */
+/* At 0x0812eddc, the page's setup reselecting what was selected (and from rt_select_button). */
 void rt_select(uint8_t *page, unsigned index)
 {
     int sends = *(uint32_t *)(page + PAGE_MODE) != 0;
@@ -180,7 +180,7 @@ void rt_select(uint8_t *page, unsigned index)
     usb_button(page, sends && index == SEND_USB, sends);
 }
 
-/* At 0x0812e4d8, a button press (index 0-5). CUE pressed while CUE is shown, in Mono: CUE B. */
+/* At 0x0812ec10, a button press (index 0-5). CUE pressed while CUE is shown, in Mono: CUE B. */
 void rt_select_button(uint8_t *page, unsigned index)
 {
     if (*(uint32_t *)(page + PAGE_MODE) != 0 && index == SEND_CUE
@@ -192,8 +192,8 @@ void rt_select_button(uint8_t *page, unsigned index)
     rt_select(page, index);
 }
 
-/* A MIXER fader's little arrows: one per send, set from the settings in the strip refresh (0x0812dde8):
- * 0 FX1, 1 FX2, 2 CUE, 3 OUT2, 4 OUT3, 5 PAN; the selected send's arrow is shown (0x08141402). Slot 6
+/* A MIXER fader's little arrows: one per send, set from the settings in the strip refresh (0x0812e520):
+ * 0 FX1, 1 FX2, 2 CUE, 3 OUT2, 4 OUT3, 5 PAN; the selected send's arrow is shown (0x08141ad2). Slot 6
  * is unused on stock: it becomes CUE2's. */
 #define ARROW_CUEB 6u
 
@@ -239,8 +239,8 @@ __attribute__((naked)) void rt_arrow_hook(void)
         "bx lr\n");
 }
 
-/* At 0x0812dfa0, in place of "bhs.w 0x812ddfc" (a fader's send id >= 0x174: no arrow): with CUE2 or
- * USB selected, the arrow rt_fader_arrow picks. r3 is the id, r6 the strip; 0x0812ddfc is the
+/* At 0x0812e6d8, in place of "bhs.w 0x812ddfc" (a fader's send id >= 0x174: no arrow): with CUE2 or
+ * USB selected, the arrow rt_fader_arrow picks. r3 is the id, r6 the strip; 0x0812e534 is the
  * function's return, which restores everything from the stack (lr isn't used). */
 __attribute__((naked)) void rt_fader_hook(void)
 {
@@ -248,7 +248,7 @@ __attribute__((naked)) void rt_fader_hook(void)
         "mov r0, r6\n"
         "mov r1, r3\n"
         "bl rt_fader_arrow\n"
-        "ldr r3, =0x0812ddfd\n"
+        "ldr r3, =0x0812e535\n"
         "bx r3\n"
         ".ltorg\n");
 }
@@ -284,7 +284,7 @@ unsigned rt_track_cue_id(void)
     return ID_CUE;
 }
 
-/* The knob widgets' event handler (their vtable, 0x0814af94): as before, then a second tap (event
+/* The knob widgets' event handler (their vtable, 0x0814b66c): as before, then a second tap (event
  * 0x169) on the TRACK page's CUE knob in Mono, once the encoders are already on the sends row, flips
  * it between CUE and CUE2. The first tap only moves the encoders, as on stock. */
 int rt_knob_event(uint8_t *knob, const uint16_t *ev)
@@ -309,7 +309,7 @@ int rt_knob_event(uint8_t *knob, const uint16_t *ev)
     return r;
 }
 
-/* In the TRACK page's refresh (0x08132900), in place of the three "movw rN, #0x15d" for the CUE knob:
+/* In the TRACK page's refresh (0x08133038), in place of the three "movw rN, #0x15d" for the CUE knob:
  * the id it shows, in the same register, every other register kept. */
 #define TRACK_ID_HOOK(name, fn, reg, saved)             \
     __attribute__((naked)) void name(void)              \
@@ -341,7 +341,7 @@ unsigned rt_meter_mono(unsigned mono, unsigned track)
     return v > 0 && (unsigned)v == track + 1 ? 0u : mono;
 }
 
-/* MIXER page, at 0x0812c768, in place of "bl 0x0812d44a" (r0 the strip, r1 mono, r4 -> the track). */
+/* MIXER page, at 0x0812cea0, in place of "bl 0x0812db82" (r0 the strip, r1 mono, r4 -> the track). */
 __attribute__((naked)) void rt_meter_mixer_hook(void)
 {
     __asm volatile(
@@ -351,12 +351,12 @@ __attribute__((naked)) void rt_meter_mixer_hook(void)
         "bl rt_meter_mono\n"
         "mov r1, r0\n"
         "pop {r0, lr}\n"
-        "ldr r12, =0x0812d44b\n"
+        "ldr r12, =0x0812db83\n"
         "bx r12\n"
         ".ltorg\n");
 }
 
-/* TRACK page, at 0x08132f5e, in place of "bl 0x0814155e" (r0 the meter, r1 mono, r4 the page, whose
+/* TRACK page, at 0x08133696, in place of "bl 0x08141c2e" (r0 the meter, r1 mono, r4 the page, whose
  * +0xbc9c is the track). */
 __attribute__((naked)) void rt_meter_track_hook(void)
 {
@@ -368,17 +368,17 @@ __attribute__((naked)) void rt_meter_track_hook(void)
         "bl rt_meter_mono\n"
         "mov r1, r0\n"
         "pop {r0, lr}\n"
-        "ldr r12, =0x0814155f\n"
+        "ldr r12, =0x08141c2f\n"
         "bx r12\n"
         ".ltorg\n");
 }
 
 /* USB In's list shows only the project's tracks: OFF, 1 to Chan Count (0x113, MAIN, 6-12). The screens
- * ask the definitions table for a list's length (0x08136094) and its last value (0x081360f4); both are
+ * ask the definitions table for a list's length (0x08136768) and its last value (0x081367c8); both are
  * replaced by these, which answer for USB In from Chan Count and otherwise as the originals. */
 #define ID_CHAN_COUNT 0x113u
-#define DEFS (*(uint8_t *volatile *)0x3001eb30u)
-#define DEF_LAST 0x20au
+#define DEFS (*(uint8_t *volatile *)0x3001eef8u)
+#define DEF_LAST 0x20bu
 
 static int chan_count(void)
 {
@@ -417,11 +417,11 @@ int rt_def_max(unsigned id)
     return (uint8_t)(r[2] - 5) <= 1 ? *(int *)(r + 0xc) - 1 : *(int *)(r + 0x14);
 }
 
-/* Recording: at arm/start (0x081248f8) the firmware reads each rec-enabled track's Source and makes no
+/* Recording: at arm/start (0x08124f94) the firmware reads each rec-enabled track's Source and makes no
  * file for Source None; otherwise it makes the file mono for In L / In R, stereo for In. The USB In
  * track plays the USB return in stereo whatever its Source, so it records as if its Source were a
  * stereo input (the audio core records the track itself, not the port). */
-#define set_value FW(int (*)(void *, unsigned), 0x08120234u)
+#define set_value FW(int (*)(void *, unsigned), 0x08120848u)
 #define ID_SOURCE 0x112u
 int rt_rec_source(void *set, unsigned id)
 {
