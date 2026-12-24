@@ -135,15 +135,16 @@ def convert(data, manifest, restore):
     return out
 
 
-def describe(kind, manifest):
+def describe(kind, manifest, shows=None):
+    """What a file is, by the version its screens show (shows: an add-on's own, if it has one)."""
     if kind == "stock":
         return "official %s" % manifest["firmware"]
-    return "%s %s (%s, patched)" % (manifest["firmware"].rsplit(" ", 1)[0], manifest["shows"], manifest["firmware"])
+    return "%s %s (%s, patched)" % (manifest["firmware"].rsplit(" ", 1)[0], shows or manifest["shows"], manifest["firmware"])
 
 
 def describe_full(found, manifest, addons):
     kind, addon = found
-    text = describe(kind, manifest)
+    text = describe(kind, manifest, addons[addon].get("shows") if addon else None)
     if addon:
         text = text[:-1] + " + %s add-on %s)" % (addon, addons[addon]["version"])
     return text
