@@ -162,9 +162,16 @@ or after 10 s without it, the engine loop clears that bit, which takes no time, 
 time, with or without MIDI. A later change is saved and waits for the next power-on.
 
 0.6.0 and 0.6.1 applied a change at once, with the firmware's own reconnect code (`0x08065548`, entered at `0x0806563a`), once the
-transport was stopped. That runs in the engine's loop and holds it up for over 60 ms, under a computer that may be streaming. On a bluebox
-(probably 0.6.1, a Brick connected and running MIDI) analog input 2 went silent until a reboot. The restart is the only thing the setting did
-on the audio core, but how it silenced the input was not found; 1010's code still does the same when the cable is pulled.
+transport was stopped. That runs in the engine's loop and holds it up for over 60 ms, under a computer that may be streaming.
+Waiting for power-on avoids both; the cost is that a change needs a power cycle. 1010's code still restarts USB when the cable is pulled.
+
+This was first made for an analog input that went silent with a Brick running MIDI. The restart was not the cause: the input's
+track held a recording, and USB MIDI had started the transport, so the track played that instead of its input.
+
+**MIDI Start (official 1.5.5, by reading the code).** `0x08051a30` takes MIDI realtime messages, from the jack and from USB. Start (`0xfa`) and
+Continue (`0xfb`) start the transport. Stop (`0xfc`) counts only with MIDIStopRcv (`0x117`) on. A byte at engine `+0x1b628` could
+make it ignore either source or both, but the only write found sets it to 0 at power-on, so no setting reaches it. With USB MIDI OFF
+no Start can arrive over USB.
 
 | Where | Stock | Now |
 |---|---|---|

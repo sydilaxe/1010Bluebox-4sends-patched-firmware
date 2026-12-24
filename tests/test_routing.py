@@ -977,7 +977,7 @@ class UsbMidi(unittest.TestCase):
             self.assertEqual(self.descriptor(slot), self.AUDIO)
 
     def test_a_change_waits_for_the_next_power_on(self):
-        # 0.6.1 restarted USB here, under a running computer: an analog input went silent until a reboot
+        # 0.6.1 restarted USB here, under a running computer
         for saved, shape, other in ((1, self.WHOLE, self.AUDIO), (0, self.AUDIO, self.WHOLE)):
             self.power_on()
             self.set_midi(saved)

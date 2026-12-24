@@ -27,7 +27,9 @@ With the metrics add-on too, for BrickIO Probe (release 2.03): `--addon routing-
 its MIDI port out of what it shows the computer, so only USB audio is there; the MIDI jacks still work, and a USB
 controller on the same hub is a separate device that this doesn't touch. It is one of the bluebox's own settings, like Brightness: kept on the card, not in
 the project. A change takes effect **the next time the bluebox is powered on** (0.6.3).
-0.6.0 and 0.6.1 applied it at once by restarting USB; on a bluebox an analog input then went silent until a reboot.
+0.6.0 and 0.6.1 applied it once the transport was stopped, by restarting USB, which cut the USB audio for a moment.
+With USB MIDI on, a Start from the computer plays the project, recorded tracks included, and a track that plays its recording
+doesn't pass its input. No bluebox setting was found that ignores Start; MIDIStopRcv is only about Stop.
 
 **USB in step (0.6.2, untested on a bluebox):** the bluebox sends the computer as many frames as it takes from it again, as
 on 1.5.2, refills its playback buffer with silence after a pause, and ignores a one-off wrong clock measurement. Before, on

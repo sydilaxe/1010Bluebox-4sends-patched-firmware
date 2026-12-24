@@ -456,8 +456,7 @@ void rt_route(const struct event *e)
 
 /* USB MIDI is settled once, at power-on. The computer reads what the bluebox is when it connects, so a
  * change while running would need USB restarted, which holds the engine up for tens of ms and takes the
- * audio stream from under the computer: 0.6.0 and 0.6.1 did that, and on a bluebox an analog input went
- * silent until a reboot. Now USB starts where it always did, before the screens core has read the saved
+ * audio stream from under the computer, as 0.6.0 and 0.6.1 did. Now USB starts where it always did, before the screens core has read the saved
  * settings, but stays off the bus until the setting is here. A later change waits for the next power-on. */
 int rt_usb_start(unsigned mode)
 {
