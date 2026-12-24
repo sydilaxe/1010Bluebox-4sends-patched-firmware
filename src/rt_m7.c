@@ -14,14 +14,8 @@
  * USB MIDI (0x1de, one of the bluebox's own settings, TOOLS: global) OFF takes the bluebox's MIDI port off
  * USB: the computer sees an audio interface only. USB audio and the MIDI jacks are as before.
  *
- * Hooks (docs/routing.md has the addresses and what each replaces):
- * - rt_mix_hook: in the mixer's process, after the channel-strip loop. Reads this block's events,
- *   then adds every strip into the CUE B bus with its own pre- and post-fader send records, which
- *   follow the strip's stock CUE sends' pre/post switch.
- * - rt_out: the output node's process (its vtable entry), to know where the node is: its phones
- *   level stage and its Phones Src = MAIN flag.
- * - rt_phones_hook: where the final stage copies the phones bus's right channel to the codec buffer.
- *   Builds both mono channels there.
+ * Each entry point says at its definition where it is hooked in; docs/routing.md lists them all, with what
+ * each replaces.
  *
  * Firmware routines are called at their addresses; the structures are the firmware's own
  * (docs/routing.md). Nothing here allocates: the state lives at RT_STATE, RAM no firmware code uses.
@@ -33,10 +27,10 @@
 #define ID_CUEB 0x1d9u                /* per track, targets 0-11, the same units as CUE (0x15d) */
 #define ID_USB 0x1dbu                 /* per track, targets 0-11: the USB bus send, the same units */
 #define ID_USB_TYPE 0x1dcu            /* MAIN (target 0x0c) or global: 0 Pre Fader, 1 Post Fader */
-#define USB_SEND_BUS 3u
+#define USB_SEND_BUS 3u               /* USB Send (0x203): 0 MAIN, 1 CUE, 2 OUT2; 3 the USB bus */
 #define ID_USB_IN 0x1ddu              /* MAIN (target 0x0c) or global: 0 OFF, 1-12 the track that hears USB */
 #define USB_PORT 6u                   /* the input port number the USB return poses as (stock: 0-5) */
-#define SRC_STEREO 3u                 /* a track's source kind: 1 left, 2 right, 3 stereo */               /* USB Send (0x203): 0 MAIN, 1 CUE, 2 OUT2; 3 the USB bus */
+#define SRC_STEREO 3u                 /* a track's source kind: 1 left, 2 right, 3 stereo */
 #define ID_CUE_MODE 0x1dau            /* MAIN (target 0x0c) or global (0x18): 0 Stereo, 1 Mono */
 #define ID_USB_MIDI 0x1deu            /* global: 0 OFF, 1 ON */
 #define T_MAIN 0x0cu
@@ -114,12 +108,10 @@ _Static_assert(sizeof(struct rt_state) <= 0xc00, "state fits its RAM");
 #define in_process  FW(unsigned (*)(uint8_t *, void *), 0x0804d368u)
 #define in_bus      FW(struct bus *(*)(void *, unsigned), 0x08053508u)
 #define ring_fill   FW(int (*)(const void *), 0x08066750u)
-
 #define ms_tick     FW(uint32_t (*)(void), 0x0805e1acu)
 #define usb_reconnect FW(void (*)(unsigned), 0x08065548u)
 #define midi_init   FW(int (*)(void *), 0x08066f40u)
 #define usb_configured FW(void (*)(void), 0x08065494u)
-
 #define usb_start   FW(int (*)(unsigned), 0x080654c8u)
 #define USB_DCTL    (*(volatile uint32_t *)0x40040804u) /* the USB core's device control */
 #define DCTL_SDIS   2u                /* off the bus: the computer sees nothing plugged in */
@@ -133,8 +125,6 @@ _Static_assert(sizeof(struct rt_state) <= 0xc00, "state fits its RAM");
 #define PB_RING     (*(void *volatile *)0x240001dcu)  /* the USB playback ring */
 #define PB_SILENT   (*(volatile uint32_t *)0x24009588u) /* engine blocks played silent, this window */
 #define PB_SHORT    48                /* frames: one USB packet */
-struct rt_state;
-static void fb_watch(struct rt_state *s);
 
 #define IN_COUNT 0x1a0u               /* input node: tracks */
 #define IN_REC0 0x20u                 /* records of 0x20: +0 port (0-5), +4 kind (0 none, 1 L, 2 R, 3 stereo) */
@@ -211,6 +201,20 @@ void rt_event(struct rt_state *s, const struct event *e)
     }
 }
 
+/* The USB clock loop's integrator follows the bluebox's clock against the host's. When the host stops
+ * sending for a while (a stall: tens of ms, packets lost), the ring runs short and the loop's error is
+ * the lost packets, not the clocks: integrated, it winds the integrator up to its limit, and the ring
+ * then overshoots and swings for 20 s and more after each stall. Each block, note a window in which the
+ * ring ran short (under a packet) or the engine played silence; the window's end then leaves the
+ * integrator as it was (rt_fb_integ_hook). The proportional term still refills the ring. */
+static void fb_watch(struct rt_state *s)
+{
+    const void *ring = PB_RING;
+    if (PB_SILENT || (ring && ring_fill(ring) < PB_SHORT))
+        s->fb_hold = 1;
+}
+
+/* Each block, from the mixer's process after its channel-strip loop (rt_mix_hook). */
 void rt_mix(uint8_t *mixer, void *ctx)
 {
     struct rt_state *s = state();
@@ -416,6 +420,8 @@ __attribute__((naked)) void rt_rcv_port_hook(void)
         "bx lr\n");
 }
 
+/* The output node's process (its vtable entry): notes where the node is, for its phones level stage and its
+ * Phones Src = MAIN flag. */
 unsigned rt_out(uint8_t *node, void *ctx)
 {
     state()->out = node;
@@ -456,8 +462,10 @@ void rt_route(const struct event *e)
 
 /* USB MIDI is settled once, at power-on. The computer reads what the bluebox is when it connects, so a
  * change while running would need USB restarted, which holds the engine up for tens of ms and takes the
- * audio stream from under the computer, as 0.6.0 and 0.6.1 did. Now USB starts where it always did, before the screens core has read the saved
- * settings, but stays off the bus until the setting is here. A later change waits for the next power-on. */
+ * audio stream from under the computer. USB starts where it always did, before the screens core has read the
+ * saved settings, but stays off the bus until the setting is here. A later change waits for the next power-on.
+ *
+ * At 0x0805de32, in place of "bl 0x080654c8". */
 int rt_usb_start(unsigned mode)
 {
     struct rt_state *s = state();
@@ -551,19 +559,6 @@ __attribute__((naked)) void rt_route_hook(void)
         ".ltorg\n");
 }
 
-/* The USB clock loop's integrator follows the bluebox's clock against the host's. When the host stops
- * sending for a while (a stall: tens of ms, packets lost), the ring runs short and the loop's error is
- * the lost packets, not the clocks: integrated, it winds the integrator up to its limit, and the ring
- * then overshoots and swings for 20 s and more after each stall. Each block, note a window in which the
- * ring ran short (under a packet) or the engine played silence; the window's end then leaves the
- * integrator as it was (rt_fb_integ_hook). The proportional term still refills the ring. */
-static void fb_watch(struct rt_state *s)
-{
-    const void *ring = PB_RING;
-    if (PB_SILENT || (ring && ring_fill(ring) < PB_SHORT))
-        s->fb_hold = 1;
-}
-
 /* At 0x0806668a (the feedback window's end, in the USB interrupt), in place of the patch's
  * "bl 0x080dff54": r4 = the integrator's address, r3 = its value; less the step the next instruction
  * adds (r6 >> 3), so it stays as it was, when the ring's free space (r1, frames) is over 352 (the host
@@ -603,7 +598,6 @@ __attribute__((naked)) void rt_fb_integ_hook(void)
  * - a playback ring that ran dry (the computer paused) is topped up with silence, not from the computer;
  * - a clock measurement far off (a lost USB frame interrupt reads as +30 Hz) counts only if it repeats.
  * All three run in the USB interrupt, and leave the official behaviour alone until the state exists. */
-#define CAP_RING    (*(uint8_t *volatile *)0x240001e0u)
 #define PACKET      48                /* frames */
 #define FRAME       6                 /* bytes */
 #define RATE_GONE   8u                /* packets one way with none the other: that stream isn't running */
@@ -759,8 +753,8 @@ __attribute__((naked)) void rt_phones_hook(void)
 
 /* At 0x0804fb56, in place of "vldr s1, [r4, #0x30]": the strip routine picks the level it reports to
  * the screens for the send the MIXER page shows (mixer +0xe6c, set by the page). For ids it doesn't
- * know it reports +0x30; for CUE B (and the USB send), report the track's value instead, so the page's faders follow
- * it. r4 is the strip, r8 the mixer, the strip's index is the u16 at the routine's sp + 0x14.
+ * know it reports +0x30; for CUE B and the USB send, report the track's value instead, so the page's faders
+ * follow it. r4 is the strip, r8 the mixer, the strip's index is the u16 at the routine's sp + 0x14.
  * Only r0, r1 and s1 change. */
 __attribute__((naked)) void rt_level_hook(void)
 {

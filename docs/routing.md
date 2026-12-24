@@ -65,7 +65,7 @@ from the strip's own CUE records every block.
 | `0x08076be4` | `bcdDevice` 1.64 | 2.02 (0.6.3 was 2.00, 0.6.2 1.98, 0.6.1 1.96, 0.6.0 1.94, 0.5.0 1.92; 0.2.0-0.4.7, on the official 1.5.2, were 1.70-1.91) |
 | `0x080dff00` | "1.5.5u" | "BENBOXv1" (0.3.1-0.6.0: "1.6SU"; 0.2.3-0.3.0: "1.5.4r"). Room for 15 characters before the patch's code at `0x080dff10`; the font is 6 pixels a character and the labels are over 100 wide |
 
-The code is at `0x080d0000` (under 1 KB, room to `0x080d4000`), clear of the patch's routines
+The code is at `0x080d0000` (about 2.8 KB, room to `0x080d4000`), clear of the patch's routines
 (`0x080dfa00`–`0x080dffff`). Its state is at `0x2404c400`–`0x2404d000` (0.2.x-0.3.x: to `0x2404cc00`), above the metrics add-on's
 counters, RAM neither core refers to (a test checks). It initialises itself on first use (magic "7RT2", changed whenever the layout does: the RAM outlives a reset).
 
@@ -99,7 +99,7 @@ How the interface core keeps settings, as far as split cue needs it:
 | `0x0812e6d8` (MIXER fader arrow) | `bhs.w 0x0812e534` (ids `0x174` and up) | `bhs.w rt_fader_hook`: with CUE2 selected, arrow 6, then the same return |
 | `0x0812e638` (MIXER strip refresh, after arrows 0-4) | `mov.w sb, #0` | `bl rt_arrow_hook`: arrow 6 set from the track's CUE2, shown in Mono; then `sb = 0` |
 
-The M4 code is at `0x080d4000` (about 1.6 KB, room to `0x080d6000`) and keeps no state.
+The M4 code is at `0x080d4000` (about 2.2 KB, room to `0x080d6000`) and keeps no state.
 
 ## USB send bus (0.3.0)
 
@@ -227,6 +227,7 @@ the computer and the engine: lost interrupts, a 60 ms pause and a clock 300 ppm 
 ## Not done yet
 
 - CUE2 on the TRACK page in Toggle CUE style (the page shows a toggle there instead of the CUE knob).
-- Testing on a bluebox. Things the emulator can't show: how the CUE Mode row and the "CUE2" label
-  look, and whether the other output pages that share MAIN's row list (`0x0d`–`0x12`) also show a CUE Mode
-  row (it would do nothing there: only MAIN's is read).
+- On a bluebox, recording the USB In track to the SD card and USB MIDI off are still to be checked, and whether the other output
+  pages that share MAIN's row list (`0x0d`–`0x12`) also show a CUE Mode row (it would do nothing there: only MAIN's is read).
+- **Room for more settings:** MAIN's set holds 68 entries and now has 67; the firmware drops any past 68 without a word
+  (`0x081208a2`). A second new MAIN setting needs a bigger set first. A track's set has 53.

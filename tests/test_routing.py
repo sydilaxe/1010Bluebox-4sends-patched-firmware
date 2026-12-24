@@ -1553,6 +1553,10 @@ class RealFirmware(unittest.TestCase):
         self.assertEqual(pb.build(self.out, M, ADDONS, "patched", "metrics"),
                          pb.build(self.data, M, ADDONS, "patched", "metrics"))
 
+    def test_the_patcher_names_it_by_what_the_screens_show(self):
+        found = pb.identify_full(self.out, M, ADDONS)
+        self.assertIn("desktop %s (" % RT["shows"], pb.describe_full(found, M, ADDONS))
+
     def test_bcd_device_and_version(self):
         self.assertEqual(struct.unpack_from("<H", self.out, 0x08076BE4 - BASE)[0], 0x0202)
         self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF09 - BASE], b"BENBOXv1\0")

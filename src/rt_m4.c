@@ -14,8 +14,8 @@
  * sends index 6, which the sends table (0x0814bec0) maps to 0x1d9.
  *
  * On the TRACK page, in CUE Mode Mono, a tap on the CUE knob flips that knob between CUE and CUE2
- * (the tap still does what it did: the encoders move to that knob's row). The knob's own setting id is the state: the page's refresh
- * keeps whichever of the two the knob shows, and shows CUE again in Stereo.
+ * (the tap still does what it did: the encoders move to that knob's row). The knob's own setting id is the
+ * state: the page's refresh keeps whichever of the two the knob shows, and shows CUE again in Stereo.
  *
  * The USB send, the same way: USB (0x1db), a per-track send level (0-1000, "usbsend"); USB Bus (0x1dc,
  * MAIN, Pre Fader / Post Fader, "usbmixtype", under USB Send); USB Send (0x203) gets a fourth choice,
@@ -210,7 +210,6 @@ void rt_select_button(uint8_t *page, unsigned index)
  * 0 FX1, 1 FX2, 2 CUE, 3 OUT2, 4 OUT3, 5 PAN; the selected send's arrow is shown (0x08141ad2). Slot 6
  * is unused on stock: it becomes CUE2's. */
 #define ARROW_CUEB 6u
-
 #define ARROW_OUT3 4u
 #define ARROW_NONE 7u                 /* shows none */
 

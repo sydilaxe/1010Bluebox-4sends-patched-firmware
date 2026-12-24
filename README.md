@@ -8,42 +8,39 @@ latency patch from [1010Bluebox-patching-dev](https://github.com/sydilaxe/1010Bl
   send on the right, the way OUT 2 Mode Mono splits OUT2 and OUT3.
 - **USB send:** a stereo USB bus with its own per-track send, picked as a fourth USB Send choice
   instead of mirroring MAIN, CUE or OUT2.
-- **USB return as an input:** USB becomes its own source in the track input grid, so no analog input
-  is taken over.
+- **USB In:** one track, picked on MAIN, takes the USB return as its input, so no analog input is taken over.
+- **USB MIDI on/off:** the bluebox can leave its MIDI port out of what the computer sees.
 
-Split cue and the USB send bus are built as the **routing** add-on (`addons/routing.json`, 0.6.4, on patch 1.2.0; it shows
-**BENBOXv1**, release 2.02). On MAIN → B set **CUE Mode** to Mono; on the MIXER sends page press **CUE** twice for each track's
-**CUE2** (CUE B); on the TRACK page, tap the CUE knob a second time (the first tap selects its row as usual). Both save with the project. 0.2.0 was tried on a bluebox (the audio works); 0.2.1-0.2.5 (faders, TRACK page, version 1.5.4r, CUE2's arrow) are untested.
-
-**USB send (0.3.0, untested):** on MAIN set **USB Send** to BUS and **USB Bus** to Pre or Post Fader. Each
-track's **USB** level: on the MIXER sends page the OUT3 button (USB while OUT 2 Mode is Stereo; in Mono
-press OUT3 twice); on the TRACK page the OUT3 knob (USB in Stereo; in Mono tap it a second time). Build it from the official file:
+They are in the **routing** add-on (`addons/routing.json`, 0.6.4, on patch 1.2.0). The bluebox
+shows **BENBOXv1** and reports release 2.02. Build it from the official 1.5.5 file:
 
     python3 patch_bluebox.py BLUEBOX.BIN --addon routing --output routing/BLUEBOX.BIN
 
-With the metrics add-on too, for BrickIO Probe (release 2.03): `--addon routing-metrics`.
+With the metrics add-on too, for BrickIO Probe (release 2.03): `--addon routing-metrics`. The browser patcher only does the
+latency patch. For the official 1.5.2, use routing 0.4.7 (commit `e288eec`).
 
-**USB MIDI on/off (0.6.0; 0.6.3 is untested on a bluebox):** TOOLS has a **USB MIDI** switch, on by default. Off, the bluebox leaves
-its MIDI port out of what it shows the computer, so only USB audio is there; the MIDI jacks still work, and a USB
-controller on the same hub is a separate device that this doesn't touch. It is one of the bluebox's own settings, like Brightness: kept on the card, not in
-the project. A change takes effect **the next time the bluebox is powered on** (0.6.3).
-0.6.0 and 0.6.1 applied it once the transport was stopped, by restarting USB, which cut the USB audio for a moment.
+## Using it
+
+| Feature | Where |
+|---|---|
+| **Split cue** | MAIN → B: **CUE Mode** Mono. Each track's **CUE2**: on the MIXER sends page press **CUE** twice; on the TRACK page tap the CUE knob a second time (the first tap selects its row, as usual) |
+| **USB send** | MAIN: **USB Send** to BUS, **USB Bus** to Pre or Post Fader. Each track's **USB**: the OUT3 button and knob while OUT 2 Mode is Stereo; in Mono press OUT3 twice, or tap its knob a second time |
+| **USB In** | MAIN: **USB In** to a track number. That track hears the USB return in stereo instead of its own Source, and records it in stereo, also with Source None. No input port is taken over |
+| **USB MIDI** | TOOLS, on by default. Off, the computer sees USB audio only; the MIDI jacks still work. Kept on the card, not in the project. A change takes effect **the next time the bluebox is powered on** |
+
+The first three save with the project.
+
 With USB MIDI on, a Start from the computer plays the project, recorded tracks included, and a track that plays its recording
 doesn't pass its input. No bluebox setting was found that ignores Start; MIDIStopRcv is only about Stop.
 
-**USB in step (0.6.2, untested on a bluebox):** the bluebox sends the computer as many frames as it takes from it again, as
-on 1.5.2, refills its playback buffer with silence after a pause, and ignores a one-off wrong clock measurement. Before, on
-1.5.5, each of these drained what the computer held ready to play, which could end in a dropout.
+It also changes the USB clock handling, so that a pause or a clock error on either side doesn't drain what the computer holds
+ready to play (0.4.6 and 0.6.2).
 
-**On 1.5.5 (from 0.5.0):** the same features as 0.4.7, moved to 1010music's 1.5.5, so its SD card, USB
-reconnect and engine changes are in. For the official 1.5.2, use routing 0.4.7 (commit `e288eec` of this repository).
+**Tried on a bluebox:** 0.6.4 ran 5.8 and 9.4 minutes with a TrimUI Brick at 96 frames without a dropout. CUE2, USB In and its
+stereo meter work. **Not yet checked there:** recording the USB In track to the SD card on this build, and USB MIDI off.
 
-How it hooks the firmware: [docs/routing.md](docs/routing.md). **USB In (0.4.1; 0.4.0 put the return on input 1's left channel; 0.4.2 fixes the USB send controls, which had OUT 2 Mode backwards; 0.4.3 makes a saved USB In work after power-on; 0.4.4 moves to patch 1.1.5 and shows the USB In track's meter in stereo, 0.4.5 also when its Source is None; 0.4.6 lists only the project's tracks, from Chan Count; 0.4.7 lets the USB In track record to the SD card, in stereo, also with Source None):** on MAIN set **USB In** to a track number: that track hears the USB return in
-stereo instead of its own source, and no input port is taken over.
-**USB clock (0.4.6):** a 1.6 s window in which USB playback ran short (fewer than 48 frames in the ring, or the bluebox
-played silence) is left out of the clock loop's integrator, so a stall on the host doesn't wind it up and the ring
-settles again in a few seconds instead of swinging for 20 s or more. The rest of
-this README is the latency patch's, as it was when copied.
+How it hooks the firmware, and what each version changed: [docs/routing.md](docs/routing.md). The rest of this README is the
+latency patch's, as it was when copied.
 
 ---
 
