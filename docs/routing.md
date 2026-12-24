@@ -1,9 +1,9 @@
 # Routing add-on: how it hooks the audio engine
 
 The routing add-on (`addons/routing.json`, built from `src/rt_m7.c` and `src/rt_m4.c` by
-`tools/routing_build.py`) goes on top of latency patch 1.2.0 (1.1.5 for 0.4.4-0.4.7, 1.1.4 before). Version 0.6.0 has **split cue** (the audio
-path, 0.1.0, and the screens to set it, 0.2.x) the **USB send bus** (0.3.0) and **USB In**, the USB return as a track's input (0.4.0), and the **USB MIDI** switch (0.6.0). It reports `bcdDevice` 1.94 and
-shows **1.6SU**.
+`tools/routing_build.py`) goes on top of latency patch 1.2.0 (1.1.5 for 0.4.4-0.4.7, 1.1.4 before). Version 0.6.1 has **split cue** (the audio
+path, 0.1.0, and the screens to set it, 0.2.x) the **USB send bus** (0.3.0) and **USB In**, the USB return as a track's input (0.4.0), and the **USB MIDI** switch (0.6.0). It reports `bcdDevice` 1.96 and
+shows **BENBOXv1**.
 
 Addresses are flash addresses in the official desktop 1.5.5 `BLUEBOX.BIN` (the file's first byte is at
 `0x08040000`). Everything below was read from that file.
@@ -62,8 +62,8 @@ from the strip's own CUE records every block.
 | `0x0805214c` (final stage, phones right) | `bl 0x08055dc4` (copy) | `bl rt_phones_hook`: the copy, then in Mono rewrites both phones channels. The CUE B bus is used once: a block the mixer didn't refill gives silence, not a repeat |
 | `0x0804fb56` (channel strip, level for the screens) | `vldr s1, [r4, #0x30]` | `bl rt_level_hook`: when the MIXER page shows CUE B (mixer `+0xe6c` = `0x1d9`), the track's CUE B value; the page's faders are drawn from this level, so without it CUE B's faders didn't move |
 | `0x0806b3a0` (output node vtable, process) | `0x0804e3ad` | `rt_out`: notes the node's address (phones level, Phones Src), then the official process |
-| `0x08076be4` | `bcdDevice` 1.64 | 1.94 (0.5.0 was 1.92; 0.2.0-0.4.7, on the official 1.5.2, were 1.70-1.91) |
-| `0x080dff00` | "1.5.5u" | "1.6SU" (0.2.3-0.3.0: "1.5.4r") |
+| `0x08076be4` | `bcdDevice` 1.64 | 1.96 (0.6.0 was 1.94, 0.5.0 1.92; 0.2.0-0.4.7, on the official 1.5.2, were 1.70-1.91) |
+| `0x080dff00` | "1.5.5u" | "BENBOXv1" (0.3.1-0.6.0: "1.6SU"; 0.2.3-0.3.0: "1.5.4r"). Room for 15 characters before the patch's code at `0x080dff10`; the font is 6 pixels a character and the labels are over 100 wide |
 
 The code is at `0x080d0000` (under 1 KB, room to `0x080d4000`), clear of the patch's routines
 (`0x080dfa00`–`0x080dffff`). Its state is at `0x2404c400`–`0x2404d000` (0.2.x-0.3.x: to `0x2404cc00`), above the metrics add-on's

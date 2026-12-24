@@ -11,8 +11,8 @@ latency patch from [1010Bluebox-patching-dev](https://github.com/sydilaxe/1010Bl
 - **USB return as an input:** USB becomes its own source in the track input grid, so no analog input
   is taken over.
 
-Split cue and the USB send bus are built as the **routing** add-on (`addons/routing.json`, 0.6.0, on patch 1.2.0; it shows
-**1.6SU**, release 1.94). On MAIN → B set **CUE Mode** to Mono; on the MIXER sends page press **CUE** twice for each track's
+Split cue and the USB send bus are built as the **routing** add-on (`addons/routing.json`, 0.6.1, on patch 1.2.0; it shows
+**BENBOXv1**, release 1.96). On MAIN → B set **CUE Mode** to Mono; on the MIXER sends page press **CUE** twice for each track's
 **CUE2** (CUE B); on the TRACK page, tap the CUE knob a second time (the first tap selects its row as usual). Both save with the project. 0.2.0 was tried on a bluebox (the audio works); 0.2.1-0.2.5 (faders, TRACK page, version 1.5.4r, CUE2's arrow) are untested.
 
 **USB send (0.3.0, untested):** on MAIN set **USB Send** to BUS and **USB Bus** to Pre or Post Fader. Each
@@ -21,7 +21,7 @@ press OUT3 twice); on the TRACK page the OUT3 knob (USB in Stereo; in Mono tap i
 
     python3 patch_bluebox.py BLUEBOX.BIN --addon routing --output routing/BLUEBOX.BIN
 
-With the metrics add-on too, for BrickIO Probe (release 1.95): `--addon routing-metrics`.
+With the metrics add-on too, for BrickIO Probe (release 1.97): `--addon routing-metrics`.
 
 **USB MIDI on/off (0.6.0, untested on a bluebox):** TOOLS has a **USB MIDI** switch, on by default. Off, the bluebox leaves
 its MIDI port out of what it shows the computer, so only USB audio is there; the MIDI jacks still work, and a USB

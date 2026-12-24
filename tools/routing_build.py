@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "addons", "routing.json")
 OUT_METRICS = os.path.join(ROOT, "addons", "routing-metrics.json")
 METRICS = os.path.join(ROOT, "addons", "metrics.json")
-BCD_METRICS = "1.95"          # the routing build + 1, as every metrics build
+BCD_METRICS = "1.97"          # the routing build + 1, as every metrics build
 CC = "arm-none-eabi-gcc"
 COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffreestanding",
           "-fno-builtin", "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections",
@@ -30,8 +30,8 @@ COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", 
 M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_hook"])
 M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
-VERSION = "0.6.0"
-BCD = "1.94"
+VERSION = "0.6.1"
+BCD = "1.96"
 ID_CUEB, ID_CUE_MODE, ID_USB, ID_USB_TYPE, ID_USB_IN = 0x1D9, 0x1DA, 0x1DB, 0x1DC, 0x1DD
 ROWS = 0x0814B548           # MAIN's settings rows (u16 ids, zero-terminated)
 SENDS = 0x0814BEC0          # the MIXER sends page's index -> setting id table
@@ -274,10 +274,10 @@ def addon(m7, m4, built_with):
          "new": h(bl(0x081210AA, s4["rt_global_defaults"])),
          "asm_old": "bl #0x81208a2", "asm_new": "bl #%#x" % s4["rt_global_defaults"],
          "what": "The bluebox's own settings (settings.tml, TOOLS), the last default (0x204): then USB MIDI ON."},
-        {"group": "Version", "address": "0x08076be4", "old": "6401", "new": "9401",
-         "what": "Device release (bcdDevice) 1.64 -> 1.94: routing 0.6.0 on patch 1.2.0, official 1.5.5 (0.5.0 was 1.92; 0.2.0-0.4.7, on official 1.5.2, were 1.70-1.91). Removing the add-on gives 1.64 back."},
-        {"group": "Version", "address": "0x080dff00", "old": "312e352e35750000", "new": "312e36535500" "0000",
-         "what": "The version the screens show, the patch's \"1.5.5u\", becomes \"1.6SU\"."},
+        {"group": "Version", "address": "0x08076be4", "old": "6401", "new": "9601",
+         "what": "Device release (bcdDevice) 1.64 -> 1.96: routing 0.6.1 on patch 1.2.0, official 1.5.5 (0.6.0 was 1.94, 0.5.0 1.92; 0.2.0-0.4.7, on official 1.5.2, were 1.70-1.91). Removing the add-on gives 1.64 back."},
+        {"group": "Version", "address": "0x080dff00", "old": "312e352e35750000", "new": "42454e424f587631",  # ends at the gap's next zero
+         "what": "The version the screens show, the patch's \"1.5.5u\", becomes \"BENBOXv1\" (0.3.1-0.6.0: \"1.6SU\")."},
         {"group": "Split cue screens", "address": "0x0814b66c", "old": "d1851208",
          "new": h(struct.pack("<I", s4["rt_knob_event"] | 1)),
          "what": "The knob widgets' vtable, event handler: rt_knob_event runs the official 0x081285d0, then "
@@ -304,7 +304,7 @@ def addon(m7, m4, built_with):
         "version": VERSION,
         "title": "Routing: split cue",
         "needs": {"patch": "bluebox USB latency patch", "version": "1.2.0"},
-        "shows": "1.6SU",
+        "shows": "BENBOXv1",
         "bcdDevice": BCD,
         "built_with": built_with,
         "description": "Split cue: CUE Mode Mono (MAIN -> B) makes the PHONES jack two mono sends, the CUE bus "
