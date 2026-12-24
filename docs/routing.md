@@ -1,8 +1,8 @@
 # Routing add-on: how it hooks the audio engine
 
 The routing add-on (`addons/routing.json`, built from `src/rt_m7.c` and `src/rt_m4.c` by
-`tools/routing_build.py`) goes on top of latency patch 1.2.0 (1.1.5 for 0.4.4-0.4.7, 1.1.4 before). Version 0.6.1 has **split cue** (the audio
-path, 0.1.0, and the screens to set it, 0.2.x) the **USB send bus** (0.3.0) and **USB In**, the USB return as a track's input (0.4.0), and the **USB MIDI** switch (0.6.0). It reports `bcdDevice` 1.96 and
+`tools/routing_build.py`) goes on top of latency patch 1.2.0 (1.1.5 for 0.4.4-0.4.7, 1.1.4 before). Version 0.6.2 has **split cue** (the audio
+path, 0.1.0, and the screens to set it, 0.2.x) the **USB send bus** (0.3.0) and **USB In**, the USB return as a track's input (0.4.0), the **USB MIDI** switch (0.6.0) and **USB in step** (0.6.2). It reports `bcdDevice` 1.98 and
 shows **BENBOXv1**.
 
 Addresses are flash addresses in the official desktop 1.5.5 `BLUEBOX.BIN` (the file's first byte is at
@@ -62,12 +62,12 @@ from the strip's own CUE records every block.
 | `0x0805214c` (final stage, phones right) | `bl 0x08055dc4` (copy) | `bl rt_phones_hook`: the copy, then in Mono rewrites both phones channels. The CUE B bus is used once: a block the mixer didn't refill gives silence, not a repeat |
 | `0x0804fb56` (channel strip, level for the screens) | `vldr s1, [r4, #0x30]` | `bl rt_level_hook`: when the MIXER page shows CUE B (mixer `+0xe6c` = `0x1d9`), the track's CUE B value; the page's faders are drawn from this level, so without it CUE B's faders didn't move |
 | `0x0806b3a0` (output node vtable, process) | `0x0804e3ad` | `rt_out`: notes the node's address (phones level, Phones Src), then the official process |
-| `0x08076be4` | `bcdDevice` 1.64 | 1.96 (0.6.0 was 1.94, 0.5.0 1.92; 0.2.0-0.4.7, on the official 1.5.2, were 1.70-1.91) |
+| `0x08076be4` | `bcdDevice` 1.64 | 1.98 (0.6.1 was 1.96, 0.6.0 1.94, 0.5.0 1.92; 0.2.0-0.4.7, on the official 1.5.2, were 1.70-1.91) |
 | `0x080dff00` | "1.5.5u" | "BENBOXv1" (0.3.1-0.6.0: "1.6SU"; 0.2.3-0.3.0: "1.5.4r"). Room for 15 characters before the patch's code at `0x080dff10`; the font is 6 pixels a character and the labels are over 100 wide |
 
 The code is at `0x080d0000` (under 1 KB, room to `0x080d4000`), clear of the patch's routines
 (`0x080dfa00`–`0x080dffff`). Its state is at `0x2404c400`–`0x2404d000` (0.2.x-0.3.x: to `0x2404cc00`), above the metrics add-on's
-counters, RAM neither core refers to (a test checks). It initialises itself on first use (magic "4RT2", changed whenever the layout does: the RAM outlives a reset).
+counters, RAM neither core refers to (a test checks). It initialises itself on first use (magic "5RT2", changed whenever the layout does: the RAM outlives a reset).
 
 ### The screens (M4)
 
@@ -174,6 +174,30 @@ With OFF saved, the bluebox still starts with its MIDI port on USB, and drops it
 | `0x08067084` (send a MIDI message to USB) | `push {r4, lr}; sub sp, #0x10` | `b.w rt_midi_tx`: when OFF returns 1, as with no computer |
 | `0x081210aa` (the own settings' last default) | `bl 0x081208a2` (`0x204`) | `bl rt_global_defaults`: then USB MIDI ON |
 
+## USB in step (0.6.2)
+
+An app on the computer plays one frame for each it records, so what it holds ready to play shrinks whenever the bluebox
+takes more frames than it sends. The official 1.5.2 answered a 49-frame playback packet with a 49-frame recording packet
+(47 likewise). 1.5.5 still notes the trend (`0x24009504`) but at 48 kHz clears it unread, and steers recording by its own
+ring only, so each correction of the playback clock comes out of the computer's reserve. On a TrimUI Brick at 96 frames
+that is about 48 frames, and it ran dry. Two things ask for more than that:
+
+- **A lost USB frame interrupt.** The clock is measured by counting 1600 of them, so one lost reads as 30 Hz too fast for
+  the next 1.6 s window: 48 frames. The recordings show windows 25 to 86 Hz off, in steps of about 30. That the interrupts
+  are lost is inferred from the steps.
+- **A pause.** When the computer stops for tens of ms the playback ring runs dry, and the feedback loop then fills it with
+  about 120 extra frames from the computer. Linux doesn't set the interface again on a restart, so the firmware's own pre-fill
+  doesn't run.
+
+| Where | Stock | Now |
+|---|---|---|
+| `0x0806618c` (a playback packet, before the copy into the ring) | `cmp.w r0, #0x120` | `bl rt_out_hook`: counts the frames beyond 48. If the ring holds under 32, it is topped up with silence to 120 first. Then the compare |
+| `0x08065db2` (a recording packet, its size chosen) | `cmp r3, r2; ldr r1, [r0]` | `bl rt_in_hook`: 48 and one frame of what is owed. Every 16 packets one frame is added or taken if both rings together hold over 272 or under 224 (smoothed as 1.5.5 does). A packet the ring can't fill is made up later. With no playback for 8 packets, 1.5.5's steering as it was |
+| `0x080666b6` (the feedback window's end) | `add.w r3, r3, r5, lsr #3` | `bl rt_clock_hook`: a measurement over 15 Hz from 48 kHz and from the last one used counts only if the next window repeats it |
+
+What one ring gains the other loses, so recording stays at 2 ms on average without steering of its own. In the emulator
+it holds about 16 frames (0.3 ms) more than in 0.6.1.
+
 ## Tests
 
 `tests/test_routing.py` runs the add-on with the real firmware around it in an emulator. Audio core: the
@@ -188,6 +212,9 @@ can't run, so the tests run them on an A-profile core in Thumb state.
 
 For USB MIDI the tests run the firmware's reconnect code, class table, class Init and MIDI send with the device library and
 the USB core's registers stubbed, and the screens' setter, list and defaults.
+
+For USB in step they run the firmware's playback packet, recording packet and feedback window routines against a model of
+the computer and the engine: lost interrupts, a 60 ms pause and a clock 300 ppm off, with and without the three hooks.
 
 ## Not done yet
 
