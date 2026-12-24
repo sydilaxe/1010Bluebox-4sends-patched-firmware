@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "addons", "routing.json")
 OUT_METRICS = os.path.join(ROOT, "addons", "routing-metrics.json")
 METRICS = os.path.join(ROOT, "addons", "metrics.json")
-BCD_METRICS = "1.91"          # the routing build + 1, as every metrics build
+BCD_METRICS = "1.93"          # the routing build + 1, as every metrics build
 CC = "arm-none-eabi-gcc"
 COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffreestanding",
           "-fno-builtin", "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections",
@@ -30,11 +30,11 @@ COMMON = ["-mthumb", "-mfloat-abi=hard", "-Os", "-std=c11", "-Wall", "-Wextra", 
 M7 = ("rt_m7", 0x080D0000, ["-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-Wl,-e,rt_mix_hook"])
 M4 = ("rt_m4", 0x080D4000, ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-Wl,-e,rt_defs"])
 
-VERSION = "0.4.7"
-BCD = "1.90"
+VERSION = "0.5.0"
+BCD = "1.92"
 ID_CUEB, ID_CUE_MODE, ID_USB, ID_USB_TYPE, ID_USB_IN = 0x1D9, 0x1DA, 0x1DB, 0x1DC, 0x1DD
-ROWS = 0x0814AE70           # MAIN's settings rows (u16 ids, zero-terminated)
-SENDS = 0x0814B7E8          # the MIXER sends page's index -> setting id table
+ROWS = 0x0814B548           # MAIN's settings rows (u16 ids, zero-terminated)
+SENDS = 0x0814BEC0          # the MIXER sends page's index -> setting id table
 
 
 def bl(at, to):
@@ -109,93 +109,93 @@ def addon(m7, m4, built_with):
          "what": "The routing code for the audio core (src/rt_m7.c, built by tools/routing_build.py), in the "
                  "empty gap: the CUE B bus, the phones split and the hooks' entry points. Its state is at "
                  "0x2404c400, RAM neither core uses."},
-        {"group": "Split cue", "address": "0x0804fd96", "old": "0d213846", "new": h(bl(0x0804FD96, s["rt_mix_hook"])),
+        {"group": "Split cue", "address": "0x0804ff46", "old": "0d213846", "new": h(bl(0x0804FF46, s["rt_mix_hook"])),
          "asm_old": "movs r1, #0xd; mov r0, r7", "asm_new": "bl #%#x" % s["rt_mix_hook"],
          "what": "Mixer process, right after the channel-strip loop: calls rt_mix_hook, which reads this "
                  "block's CUE B and CUE Mode events, adds each strip into the CUE B bus, then does the two "
                  "instructions it replaces."},
-        {"group": "Split cue", "address": "0x08051f74", "old": "03f072fe", "new": h(bl(0x08051F74, s["rt_phones_hook"])),
-         "asm_old": "bl #0x8055c5c", "asm_new": "bl #%#x" % s["rt_phones_hook"],
+        {"group": "Split cue", "address": "0x0805214c", "old": "03f03afe", "new": h(bl(0x0805214C, s["rt_phones_hook"])),
+         "asm_old": "bl #0x8055dc4", "asm_new": "bl #%#x" % s["rt_phones_hook"],
          "what": "Final output stage, the copy of the phones bus's right channel to the codec: does that copy, "
                  "then in CUE Mode Mono makes the left channel the cue bus in mono and the right channel CUE B "
                  "in mono, through the phones level. Stereo and Phones Src MAIN are left as they are."},
-        {"group": "Split cue", "address": "0x0806aa00", "old": "1de20408",
+        {"group": "Split cue", "address": "0x0806b3a0", "old": "ade30408",
          "new": h(struct.pack("<I", s["rt_out"] | 1)),
          "what": "Output node's vtable, process: rt_out notes where the node is (for the phones level and the "
-                 "Phones Src flag), then runs the official 0x0804e21c."},
-        {"group": "Split cue", "address": "0x0804f9a6", "old": "d4ed0c0a",
-         "new": h(bl(0x0804F9A6, s["rt_level_hook"])),
+                 "Phones Src flag), then runs the official 0x0804e3ac."},
+        {"group": "Split cue", "address": "0x0804fb56", "old": "d4ed0c0a",
+         "new": h(bl(0x0804FB56, s["rt_level_hook"])),
          "asm_old": "vldr s1, [r4, #0x30]", "asm_new": "bl #%#x" % s["rt_level_hook"],
          "what": "Channel strip, the level it reports to the screens for the send the MIXER page shows: "
                  "for CUE B the track's CUE B value (the stock default, +0x30, otherwise), so CUE B's "
                  "faders show their level."},
-        {"group": "USB In", "address": "0x0806a924", "old": "d9d10408",
+        {"group": "USB In", "address": "0x0806b2c4", "old": "69d30408",
          "new": h(struct.pack("<I", s["rt_in"] | 1)),
          "what": "Input node's vtable, process: rt_in points the USB In track's input record at the USB "
-                 "return (port 6, stereo), keeping its own to put back, then runs the official 0x0804d1d8."},
-        {"group": "USB In", "address": "0x0804d2b6", "old": "06f03bf8",
-         "new": h(bl(0x0804D2B6, s["rt_in_port"])),
-         "asm_old": "bl #0x8053330", "asm_new": "bl #%#x" % s["rt_in_port"],
+                 "return (port 6, stereo), keeping its own to put back, then runs the official 0x0804d368."},
+        {"group": "USB In", "address": "0x0804d446", "old": "06f05ff8",
+         "new": h(bl(0x0804D446, s["rt_in_port"])),
+         "asm_old": "bl #0x8053508", "asm_new": "bl #%#x" % s["rt_in_port"],
          "what": "Input node, a track's input port bus: port 6 is the USB return's (silent if no USB "
                  "playback came this block); 0-5 as before."},
-        {"group": "USB In", "address": "0x0804c6c0", "old": "93f8f744",
-         "new": h(bl(0x0804C6C0, s["rt_rcv_on_hook"])),
-         "asm_old": "ldrb.w r4, [r3, #0x4f7]", "asm_new": "bl #%#x" % s["rt_rcv_on_hook"],
+        {"group": "USB In", "address": "0x0804c818", "old": "97f8f744",
+         "new": h(bl(0x0804C818, s["rt_rcv_on_hook"])),
+         "asm_old": "ldrb.w r4, [r7, #0x4f7]", "asm_new": "bl #%#x" % s["rt_rcv_on_hook"],
          "what": "USB Rcv, its on switch: on while USB In is, whatever USB Rcv says."},
-        {"group": "USB In", "address": "0x0804c6e4", "old": "b3f8f824",
-         "new": h(bl(0x0804C6E4, s["rt_rcv_mask_hook"])),
-         "asm_old": "ldrh.w r2, [r3, #0x4f8]", "asm_new": "bl #%#x" % s["rt_rcv_mask_hook"],
+        {"group": "USB In", "address": "0x0804c84a", "old": "b7f8f844",
+         "new": h(bl(0x0804C84A, s["rt_rcv_mask_hook"])),
+         "asm_old": "ldrh.w r4, [r7, #0x4f8]", "asm_new": "bl #%#x" % s["rt_rcv_mask_hook"],
          "what": "USB Rcv, which channels: both while USB In is on."},
-        {"group": "USB In", "address": "0x0804c6fa", "old": "d3f8fc14",
-         "new": h(bl(0x0804C6FA, s["rt_rcv_port_hook"])),
-         "asm_old": "ldr.w r1, [r3, #0x4fc]", "asm_new": "bl #%#x" % s["rt_rcv_port_hook"],
+        {"group": "USB In", "address": "0x0804c854", "old": "d7f8fc84",
+         "new": h(bl(0x0804C854, s["rt_rcv_port_hook"])),
+         "asm_old": "ldr.w r8, [r7, #0x4fc]", "asm_new": "bl #%#x" % s["rt_rcv_port_hook"],
          "what": "USB Rcv, its port: while USB In is on, the USB playback goes to the USB return's own "
                  "buffers (port 0's two pointers in the routine's copy of the table swapped), so no input "
                  "port is written over."},
-        {"group": "USB In", "address": "0x0812c768", "old": "00f06ffe",
-         "new": h(bl(0x0812C768, s4["rt_meter_mixer_hook"])),
-         "asm_old": "bl #0x812d44a", "asm_new": "bl #%#x" % s4["rt_meter_mixer_hook"],
+        {"group": "USB In", "address": "0x0812cea0", "old": "00f06ffe",
+         "new": h(bl(0x0812CEA0, s4["rt_meter_mixer_hook"])),
+         "asm_old": "bl #0x812db82", "asm_new": "bl #%#x" % s4["rt_meter_mixer_hook"],
          "what": "MIXER page, a track's meter set to mono or stereo from its Source: the USB In track's is stereo."},
-        {"group": "USB In", "address": "0x08132f5e", "old": "0ef0fefa",
-         "new": h(bl(0x08132F5E, s4["rt_meter_track_hook"])),
-         "asm_old": "bl #0x814155e", "asm_new": "bl #%#x" % s4["rt_meter_track_hook"],
+        {"group": "USB In", "address": "0x08133696", "old": "0ef0cafa",
+         "new": h(bl(0x08133696, s4["rt_meter_track_hook"])),
+         "asm_old": "bl #0x8141c2e", "asm_new": "bl #%#x" % s4["rt_meter_track_hook"],
          "what": "TRACK page, the track's meter set to mono or stereo from its Source: the USB In track's is stereo."},
-        {"group": "USB In", "address": "0x0812c8fe", "old": "00f0a4fd",
-         "new": h(bl(0x0812C8FE, s4["rt_meter_mixer_hook"])),
-         "asm_old": "bl #0x812d44a", "asm_new": "bl #%#x" % s4["rt_meter_mixer_hook"],
+        {"group": "USB In", "address": "0x0812d036", "old": "00f0a4fd",
+         "new": h(bl(0x0812D036, s4["rt_meter_mixer_hook"])),
+         "asm_old": "bl #0x812db82", "asm_new": "bl #%#x" % s4["rt_meter_mixer_hook"],
          "what": "MIXER page, the same for a track whose Source is None (mono from setting 0x16d): the USB In track's is stereo."},
-        {"group": "USB In", "address": "0x08133184", "old": "0ef0ebf9",
-         "new": h(bl(0x08133184, s4["rt_meter_track_hook"])),
-         "asm_old": "bl #0x814155e", "asm_new": "bl #%#x" % s4["rt_meter_track_hook"],
+        {"group": "USB In", "address": "0x081338bc", "old": "0ef0b7f9",
+         "new": h(bl(0x081338bc, s4["rt_meter_track_hook"])),
+         "asm_old": "bl #0x8141c2e", "asm_new": "bl #%#x" % s4["rt_meter_track_hook"],
          "what": "TRACK page, the same for a track whose Source is None (mono from setting 0x16d): the USB In track's is stereo."},
-        {"group": "USB In", "address": "0x081248f8", "old": "fbf79cfc",
-         "new": h(bl(0x081248F8, s4["rt_rec_source"])),
-         "asm_old": "bl #0x8120234", "asm_new": "bl #%#x" % s4["rt_rec_source"],
+        {"group": "USB In", "address": "0x08124f94", "old": "fbf758fc",
+         "new": h(bl(0x08124F94, s4["rt_rec_source"])),
+         "asm_old": "bl #0x8120848", "asm_new": "bl #%#x" % s4["rt_rec_source"],
          "what": "Recording starts, a rec-enabled track's Source (None: no file; In L / In R: mono): the USB In "
                  "track records in stereo whatever its Source, Source None included."},
-        {"group": "USB clock", "address": "0x08065d16", "old": "7af01df9",
-         "new": h(bl(0x08065D16, s["rt_fb_integ_hook"])),
+        {"group": "USB clock", "address": "0x0806668a", "old": "79f063fc",
+         "new": h(bl(0x0806668A, s["rt_fb_integ_hook"])),
          "asm_old": "bl #0x80dff54", "asm_new": "bl #%#x" % s["rt_fb_integ_hook"],
          "what": "The feedback window's end, the integrator update (patch 1.1.2's call): as 0x080dff54, and also leaves "
                  "the integrator as it was for a window in which the playback ring ran under a packet or the engine "
                  "played silence (rt_mix notes it each block). A stall on the host (tens of ms of lost packets) no "
                  "longer winds the integrator up, so the ring settles in seconds after it, not 20 s and more."},
-        {"group": "USB In", "address": "0x08136094", "old": "0a4b1b68",
-         "new": h(b_w(0x08136094, s4["rt_def_count"])),
+        {"group": "USB In", "address": "0x08136768", "old": "0a4b1b68",
+         "new": h(b_w(0x08136768, s4["rt_def_count"])),
          "asm_old": "ldr r3, [pc, #0x28]; ldr r3, [r3]", "asm_new": "b.w #%#x" % s4["rt_def_count"],
          "what": "A setting's list length (definitions table +0xc): for USB In, Chan Count + 1 (OFF and the project's tracks)."},
-        {"group": "USB In", "address": "0x081360f4", "old": "0e4b1b68",
-         "new": h(b_w(0x081360F4, s4["rt_def_max"])),
+        {"group": "USB In", "address": "0x081367c8", "old": "0e4b1b68",
+         "new": h(b_w(0x081367C8, s4["rt_def_max"])),
          "asm_old": "ldr r3, [pc, #0x38]; ldr r3, [r3]", "asm_new": "b.w #%#x" % s4["rt_def_max"],
          "what": "A setting's last value: for USB In, Chan Count, so the knob stops at the project's last track."},
-        {"group": "Split cue", "address": "0x0804c37c", "old": "05f086fb",
-         "new": h(bl(0x0804C37C, s["rt_route_hook"])),
-         "asm_old": "bl #0x8051a8c", "asm_new": "bl #%#x" % s["rt_route_hook"],
+        {"group": "Split cue", "address": "0x0804c4e0", "old": "05f0b4fb",
+         "new": h(bl(0x0804C4E0, s["rt_route_hook"])),
+         "asm_old": "bl #0x8051c4c", "asm_new": "bl #%#x" % s["rt_route_hook"],
          "what": "The engine's event loop, where it routes each event from the screens core: the routing "
                  "code sees it first (CUE B, CUE Mode, USB send, USB Bus, USB In), then the router queues it. "
                  "A queue holds 64 events, so a project load could lose ours (USB In stayed OFF after power-on)."},
-        {"group": "USB send", "address": "0x0804c452", "old": "d6f80035",
-         "new": h(bl(0x0804C452, s["rt_usb_hook"])),
+        {"group": "USB send", "address": "0x0804c5b6", "old": "d6f80035",
+         "new": h(bl(0x0804C5B6, s["rt_usb_hook"])),
          "asm_old": "ldr.w r3, [r6, #0x500]", "asm_new": "bl #%#x" % s["rt_usb_hook"],
          "what": "The audio object, where USB Send (0x203) picks the pair copied to the computer: with USB "
                  "Send 3 (the USB bus) rt_usb copies the bus every track's USB send (0x1db) feeds and goes "
@@ -204,19 +204,19 @@ def addon(m7, m4, built_with):
          "symbols": {k: "%#010x" % v for k, v in sorted(s4.items(), key=lambda kv: kv[1])},
          "what": "The routing code for the screens (src/rt_m4.c): the CUE B and CUE Mode settings, their "
                  "defaults, and the MIXER page's CUE / CUE B button."},
-        {"group": "Split cue screens", "address": "0x08135fec", "old": "fef74efe",
-         "new": h(bl(0x08135FEC, s4["rt_defs"])),
-         "asm_old": "bl #0x8134c8c", "asm_new": "bl #%#x" % s4["rt_defs"],
+        {"group": "Split cue screens", "address": "0x081366d2", "old": "fef775fe",
+         "new": h(bl(0x081366D2, s4["rt_defs"])),
+         "asm_old": "bl #0x81353c0", "asm_new": "bl #%#x" % s4["rt_defs"],
          "what": "The settings' definitions, the last one (0x117): rt_defs makes it, then CUE B (0x1d9, a "
                  "0-1000 send like CUE, saved as \"aux1bsend\") and CUE Mode (0x1da, Stereo/Mono, saved as "
                  "\"cuemode\")."},
-        {"group": "Split cue screens", "address": "0x08120534", "old": "fff7abfe",
-         "new": h(bl(0x08120534, s4["rt_track_defaults"])),
-         "asm_old": "bl #0x812028e", "asm_new": "bl #%#x" % s4["rt_track_defaults"],
+        {"group": "Split cue screens", "address": "0x08120b48", "old": "fff7abfe",
+         "new": h(bl(0x08120b48, s4["rt_track_defaults"])),
+         "asm_old": "bl #0x81208a2", "asm_new": "bl #%#x" % s4["rt_track_defaults"],
          "what": "A track's default settings, the last one (0x173): then CUE B at 0."},
-        {"group": "Split cue screens", "address": "0x08120848", "old": "fff721fd",
-         "new": h(bl(0x08120848, s4["rt_main_defaults"])),
-         "asm_old": "bl #0x812028e", "asm_new": "bl #%#x" % s4["rt_main_defaults"],
+        {"group": "Split cue screens", "address": "0x08120e5c", "old": "fff721fd",
+         "new": h(bl(0x08120e5c, s4["rt_main_defaults"])),
+         "asm_old": "bl #0x81208a2", "asm_new": "bl #%#x" % s4["rt_main_defaults"],
          "what": "MAIN's default settings, the last one (0x162): then CUE Mode Stereo."},
         {"group": "Split cue screens", "address": "%#010x" % (ROWS + 2 * 2), "old": h(u16s(rows_old)),
          "new": h(u16s(rows_new)),
@@ -228,37 +228,37 @@ def addon(m7, m4, built_with):
         {"group": "USB send", "address": "%#010x" % (SENDS + 7 * 2), "old": "0000",
          "new": h(u16s([ID_USB])),
          "what": "The MIXER sends page's index -> setting table: index 7, unused, becomes USB."},
-        {"group": "USB send", "address": "0x08132dbc", "old": "003b18bf0123", "new": "002300bf00bf",
+        {"group": "USB send", "address": "0x081334f4", "old": "003b18bf0123", "new": "002300bf00bf",
          "asm_old": "subs r3, #0; it ne; movne r3, #1", "asm_new": "movs r3, #0; nop; nop",
          "what": "TRACK page refresh: the OUT3 knob stays shown (+0x30, 1 = hidden; stock hides it in OUT 2 "
                  "Mode Stereo, 1) in Stereo too, where it is USB."},
-        {"group": "Split cue screens", "address": "0x0812e4d8", "old": "fff702ff",
-         "new": h(bl(0x0812E4D8, s4["rt_select_button"])),
-         "asm_old": "bl #0x812e2e0", "asm_new": "bl #%#x" % s4["rt_select_button"],
+        {"group": "Split cue screens", "address": "0x0812ec10", "old": "fff702ff",
+         "new": h(bl(0x0812EC10, s4["rt_select_button"])),
+         "asm_old": "bl #0x812ea18", "asm_new": "bl #%#x" % s4["rt_select_button"],
          "what": "MIXER page, a sends button pressed: in CUE Mode Mono, CUE pressed while CUE is shown "
                  "selects CUE B (index 6) and the button reads \"CUE2\"; pressed again, CUE."},
-        {"group": "Split cue screens", "address": "0x0812e6a4", "old": "fff71cfe",
-         "new": h(bl(0x0812E6A4, s4["rt_select"])),
-         "asm_old": "bl #0x812e2e0", "asm_new": "bl #%#x" % s4["rt_select"],
+        {"group": "Split cue screens", "address": "0x0812eddc", "old": "fff71cfe",
+         "new": h(bl(0x0812EDDC, s4["rt_select"])),
+         "asm_old": "bl #0x812ea18", "asm_new": "bl #%#x" % s4["rt_select"],
          "what": "MIXER page setup, reselecting what was selected: CUE B stays CUE B in Mono and becomes CUE "
                  "in Stereo; the button's label and light follow."},
-        {"group": "Split cue screens", "address": "0x0812dfa0", "old": "bff42caf",
-         "new": h(bcond(0x0812DFA0, s4["rt_fader_hook"], HS)),
-         "asm_old": "bhs.w #0x812ddfc", "asm_new": "bhs.w #%#x" % s4["rt_fader_hook"],
+        {"group": "Split cue screens", "address": "0x0812e6d8", "old": "bff42caf",
+         "new": h(bcond(0x0812E6D8, s4["rt_fader_hook"], HS)),
+         "asm_old": "bhs.w #0x812e534", "asm_new": "bhs.w #%#x" % s4["rt_fader_hook"],
          "what": "A MIXER fader's arrow, for setting ids the page has none for (0x174 and up): with CUE2 "
                  "selected, the faders show arrow 6 (CUE2's), then the function returns as before."},
-        {"group": "Split cue screens", "address": "0x0812df00", "old": "4ff00009",
-         "new": h(bl(0x0812DF00, s4["rt_arrow_hook"])),
+        {"group": "Split cue screens", "address": "0x0812e638", "old": "4ff00009",
+         "new": h(bl(0x0812E638, s4["rt_arrow_hook"])),
          "asm_old": "mov.w sb, #0", "asm_new": "bl #%#x" % s4["rt_arrow_hook"],
          "what": "MIXER strip refresh, after the arrows for FX1, FX2, CUE, OUT2 and OUT3 are set from the "
                  "track's settings: arrow 6, unused on stock, is set the same way from CUE2, shown in Mono."},
-        {"group": "Version", "address": "0x0807623c", "old": "6201", "new": "9001",
-         "what": "Device release (bcdDevice) 1.62 -> 1.90: routing 0.4.7 on patch 1.1.5 (0.4.4-0.4.6 were 1.84-1.89; 0.2.0-0.4.3 were 1.70-1.83, on 1.1.4). Removing the add-on gives 1.62 back."},
-        {"group": "Version", "address": "0x080dff00", "old": "312e352e34750000", "new": "312e36535500" "0000",
-         "what": "The version the screens show, the patch's \"1.5.4u\", becomes \"1.6SU\"."},
-        {"group": "Split cue screens", "address": "0x0814af94", "old": "997e1208",
+        {"group": "Version", "address": "0x08076be4", "old": "6401", "new": "9201",
+         "what": "Device release (bcdDevice) 1.64 -> 1.92: routing 0.5.0 on patch 1.2.0, official 1.5.5 (0.2.0-0.4.7, on official 1.5.2, were 1.70-1.91). Removing the add-on gives 1.64 back."},
+        {"group": "Version", "address": "0x080dff00", "old": "312e352e35750000", "new": "312e36535500" "0000",
+         "what": "The version the screens show, the patch's \"1.5.5u\", becomes \"1.6SU\"."},
+        {"group": "Split cue screens", "address": "0x0814b66c", "old": "d1851208",
          "new": h(struct.pack("<I", s4["rt_knob_event"] | 1)),
-         "what": "The knob widgets' vtable, event handler: rt_knob_event runs the official 0x08127e98, then "
+         "what": "The knob widgets' vtable, event handler: rt_knob_event runs the official 0x081285d0, then "
                  "in CUE Mode Mono a tap on the TRACK page's CUE knob flips it between CUE and CUE2."},
     ] + [
         {"group": "Split cue screens", "address": "%#010x" % at, "old": old,
@@ -266,22 +266,22 @@ def addon(m7, m4, built_with):
          "asm_old": "movw %s, #0x15d" % reg, "asm_new": "bl #%#x" % s4["rt_track_id_" + reg],
          "what": "TRACK page refresh, the CUE knob's setting id: CUE2 while the knob shows it in Mono, else "
                  "CUE, as before."}
-        for at, reg, old in ((0x08132AC8, "r3", "40f25d13"), (0x08132AEA, "r1", "40f25d11"),
-                             (0x08132AFC, "r2", "40f25d12"))
+        for at, reg, old in ((0x08133200, "r3", "40f25d13"), (0x08133222, "r1", "40f25d11"),
+                             (0x08133234, "r2", "40f25d12"))
     ] + [
         {"group": "USB send", "address": "%#010x" % at, "old": old,
          "new": h(bl(at, s4["rt_track_out3_" + reg])),
          "asm_old": "movw %s, #0x15f" % reg, "asm_new": "bl #%#x" % s4["rt_track_out3_" + reg],
          "what": "TRACK page refresh, the OUT3 knob's setting id: USB in OUT 2 Mode Stereo, and in Mono "
                  "while the knob shows it, else OUT3, as before."}
-        for at, reg, old in ((0x08132BAE, "r3", "40f25f13"), (0x08132BD0, "r1", "40f25f11"),
-                             (0x08132BE2, "r2", "40f25f12"))
+        for at, reg, old in ((0x081332E6, "r3", "40f25f13"), (0x08133308, "r1", "40f25f11"),
+                             (0x0813331A, "r2", "40f25f12"))
     ]
     return {
         "name": "routing",
         "version": VERSION,
         "title": "Routing: split cue",
-        "needs": {"patch": "bluebox USB latency patch", "version": "1.1.5"},
+        "needs": {"patch": "bluebox USB latency patch", "version": "1.2.0"},
         "shows": "1.6SU",
         "bcdDevice": BCD,
         "built_with": built_with,
@@ -306,9 +306,9 @@ def with_metrics(routing):
     a["description"] = routing["description"] + " With the metrics add-on (%s) for BrickIO Probe." % metrics["version"]
     major, minor = BCD_METRICS.split(".")
     a["patches"] = [dict(p, new="%s%02d" % (minor, int(major)),            # BCD, little-endian: 1.81 -> 81 01
-                         what="Device release (bcdDevice) 1.62 -> %s: routing %s with metrics." % (BCD_METRICS, VERSION))
-                    if p["address"] == "0x0807623c" else p for p in routing["patches"]]
-    a["patches"] += [p for p in metrics["patches"] if p["address"] != "0x0807623c"]
+                         what="Device release (bcdDevice) 1.64 -> %s: routing %s with metrics." % (BCD_METRICS, VERSION))
+                    if p["address"] == "0x08076be4" else p for p in routing["patches"]]
+    a["patches"] += [p for p in metrics["patches"] if p["address"] != "0x08076be4"]
     spans = sorted((int(p["address"], 16), int(p["address"], 16) + len(bytes.fromhex(p["new"])), p["address"])
                    for p in a["patches"])
     for (s0, e0, a0), (s1, e1, a1) in zip(spans, spans[1:]):

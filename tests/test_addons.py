@@ -43,7 +43,7 @@ O = dict(MAGIC=0x00, CONNECTS=0x04, CAP_DROP_BYTES=0x08, CAP_DROP_EVENTS=0x0C, T
          T0=0x5C, SAVED_LR=0x60)
 MAGIC = 0x314D4242
 CYCCNT = 0xE0001004
-STUBS = (0x08065E10, 0x0804C248, 0x0804C34C, 0x08064F68, 0x08064330, 0x08064388, 0x080649A8)
+STUBS = (0x08066784, 0x0804C3A0, 0x0804C4B0, 0x08065894, 0x08064BFC, 0x08064C54, 0x08065274)
 RET = 0x08000100
 
 
@@ -127,7 +127,7 @@ class Emu:
             uc.mem_write(s, b"\x70\x47")                      # bx lr
         uc.reg_write(A.UC_ARM_REG_SP, 0x24040000)
         # where the vendor request routine leaves: stop there to look
-        for leave in (0x08064330, 0x08064388, 0x080649A8):
+        for leave in (0x08064BFC, 0x08064C54, 0x08065274):
             uc.hook_add(unicorn.UC_HOOK_CODE, lambda uc, a, s, d: uc.emu_stop(), begin=leave, end=leave)
         self.uc = uc
 
@@ -164,7 +164,7 @@ class Emu:
 class Metrics(unittest.TestCase):
     def setUp(self):
         self.e = Emu(self)
-        self.e.call(routine("class_init"), until=0x08064F68)   # a connection
+        self.e.call(routine("class_init"), until=0x08065894)   # a connection
 
     def test_connect_clears_and_counts(self):
         e = self.e
@@ -176,7 +176,7 @@ class Metrics(unittest.TestCase):
         e.w32(STATS + O["SAVED_LR"], 0x12345679)
         e.reg("r0", 0x111)
         e.reg("r1", 1)
-        e.call(routine("class_init"), until=0x08064F68)
+        e.call(routine("class_init"), until=0x08065894)
         self.assertEqual(e.stat("CONNECTS"), 2)
         self.assertEqual(e.stat("TRIMS"), 0)
         self.assertEqual(e.stat("SAVED_LR"), 0x12345679, "never cleared: the engine may be inside block_mix")
@@ -185,9 +185,12 @@ class Metrics(unittest.TestCase):
     def test_capture_packet_trims_and_records_fill(self):
         e, ring = self.e, 0x24001000
         e.ring(ring, 0x900 - 6, 0)                 # 383 frames: the host started late
-        e.reg("r0", ring)
+        for r, v in (("r0", ring), ("r2", 0x2AAAAAAB), ("r4", 0xA4), ("r5", 0xA5), ("r7", 0x2400009C)):
+            e.reg(r, v)
         e.call(routine("cap_in"))
-        self.assertEqual((e.reg("r2"), e.reg("r6")), (0x900 - 6, e.r32(ring + 0x14)))
+        self.assertEqual([e.reg(r) for r in ("r0", "r2", "r4", "r5", "r7", "lr")],
+                         [ring, 0x2AAAAAAB, 0xA4, 0xA5, 0x2400009C, 0x2400951C])
+        self.assertEqual(e.r32(0x2400009C), 96 << 8, "the official steering starts from the new fill")
         self.assertEqual((0x900 - 6 - e.r32(ring + 0x14)) % 0x900, 0x240, "trimmed to 96 frames")
         self.assertEqual(e.stat("TRIMS"), 1)
         e.ring(ring, 600, 0)                       # 100 frames: left alone
@@ -207,7 +210,7 @@ class Metrics(unittest.TestCase):
                 e.reg("r0", ring)
                 e.reg("r1", 0x24020000)
                 e.reg("r2", length)
-                e.run(routine("cap_write"), 0x08065E10)
+                e.run(routine("cap_write"), 0x08066784)
                 self.assertEqual(e.reg("sp"), sp - 32, "the replaced push is done")
                 self.assertEqual((e.reg("r0"), e.reg("r1"), e.reg("r2")), (ring, 0x24020000, length))
                 self.assertEqual(e.stat("CAP_DROP_BYTES") - before, dropped)
@@ -220,14 +223,14 @@ class Metrics(unittest.TestCase):
             e.w32(CYCCNT, start)
             for r, v in (("r0", 0xA0), ("r1", 0xA1), ("r2", 0xA2), ("r3", 0xA3), ("r4", 0xA4), ("r5", 0xA5)):
                 e.reg(r, v)
-            e.run(routine("block_start"), 0x0804C248)
+            e.run(routine("block_start"), 0x0804C3A0)
             self.assertEqual([e.reg(r) for r in ("r0", "r1", "r2", "r3", "r4", "r5", "sp")],
                              [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, sp], "the original call sees its arguments")
             e.reg("lr", RET | 1)
-            e.run(routine("block_mix"), 0x0804C34C)
+            e.run(routine("block_mix"), 0x0804C4B0)
             self.assertEqual(e.reg("sp"), sp, "stack arguments to the mix stay where they were")
             e.w32(CYCCNT, end)
-            e.run(0x0804C34C, RET)                 # the mix returns; back to the engine
+            e.run(0x0804C4B0, RET)                 # the mix returns; back to the engine
             self.assertEqual(e.stat("BUSY_LAST"), end - start)
         self.assertEqual(e.stat("BLOCKS"), 3)
         self.assertEqual(e.stat("BUSY_MAX"), 500)
@@ -238,8 +241,8 @@ class Metrics(unittest.TestCase):
     def test_window_totals(self):
         e = self.e
         for k, (drops, capinc, fbinc, pmin, pmax) in enumerate(((2, 1, 0, 90, 100), (3, 0, 4, 80, 110))):
-            for a, v in ((0x240094B8, drops), (0x240094C0, capinc), (0x240094C8, fbinc),
-                         (0x240001CC, pmin), (0x240094B4, pmax)):
+            for a, v in ((0x240095B0, drops), (0x240095B8, capinc), (0x240095C0, fbinc),
+                         (0x240001D0, pmin), (0x240095AC, pmax)):
                 e.w32(a, v)
             e.w32(0x24005000, 0xCAFE)
             for r, v in (("r0", 0xB0), ("r1", 0xB1), ("r3", 0xB3), ("r4", 0xB4), ("r5", 0x24005000)):
@@ -271,9 +274,9 @@ class Metrics(unittest.TestCase):
     def test_other_requests_go_on_as_before(self):
         e = self.e
         sp = e.reg("sp")
-        self.assertEqual(self.request(0x80, 6), 0x08064330, "standard")
-        self.assertEqual(self.request(0xC0, 0x01), 0x08064388, "someone else's vendor request")
-        self.assertEqual(self.request(0x40, 0xB1), 0x08064388, "ours, but host-to-device")
+        self.assertEqual(self.request(0x80, 6), 0x08064BFC, "standard")
+        self.assertEqual(self.request(0xC0, 0x01), 0x08064C54, "someone else's vendor request")
+        self.assertEqual(self.request(0x40, 0xB1), 0x08064C54, "ours, but host-to-device")
         self.assertEqual((e.reg("r0"), e.reg("r1"), e.reg("r3"), e.reg("sp")), (0x24007000, 0x24006000, 0x24007000, sp))
 
     def test_metrics_reply(self):
@@ -282,11 +285,11 @@ class Metrics(unittest.TestCase):
         words = [123456, 48000, 0xC0123, (-17) & 0xFFFFFFFF, 1, 3, 0, 95, 101, 2, 0]
         for a, v in zip(metrics_firmware_words(), words):
             e.w32(a, v)
-        e.w32(0x240001D8, 0x24001000)
-        e.w32(0x240001DC, 0)                       # no capture ring yet
+        e.w32(0x240001DC, 0x24001000)
+        e.w32(0x240001E0, 0)                       # no capture ring yet
         e.ring(0x24001000, 0x300, 0x180)
         e.w32(STATS + O["BUSY_MAX"], 777)
-        self.assertEqual(self.request(0xC0, 0xB1, wvalue=1, wlength=256), 0x080649A8)
+        self.assertEqual(self.request(0xC0, 0xB1, wvalue=1, wlength=256), 0x08065274)
         self.assertEqual((e.reg("r0"), e.reg("r1"), e.reg("r2")), (0x24007000, REPLY, 172))
         self.assertEqual((e.reg("sp"), e.reg("lr")), (sp, RET | 1), "a tail call: the reply goes back to the caller")
         reply = bytes(e.uc.mem_read(REPLY, 172))
@@ -313,30 +316,31 @@ class HostTool(unittest.TestCase):
         if cc is None:
             self.skipTest("no C compiler")
         e = Emu(self)
-        e.call(routine("class_init"), until=0x08064F68)
+        e.call(routine("class_init"), until=0x08065894)
         values = dict(zip(metrics_firmware_words(), [65000, 48000, 0xC0000, 3, 0, 2, 0, 9999, 0, 0, 0]))
         for a, v in values.items():
             e.w32(a, v)
-        e.w32(0x240001D8, 0x24001000)
-        e.w32(0x240001DC, 0x24001100)
+        e.w32(0x240001DC, 0x24001000)
+        e.w32(0x240001E0, 0x24001100)
         e.ring(0x24001000, 0x300, 0x300 - 96 * 6)          # playback: 96 frames
         e.ring(0x24001100, 0x900 - 6, 0)                   # capture: full, the host just started
         e.reg("r0", 0x24001100)
+        e.reg("r7", 0x2400009C)
         e.call(routine("cap_in"))                          # trimmed to 96
         for start, end in ((1000, 33000), (321000, 353000), (641000, 673000)):   # 32000-cycle blocks
             e.w32(CYCCNT, start)
-            e.run(routine("block_start"), 0x0804C248)
+            e.run(routine("block_start"), 0x0804C3A0)
             e.reg("lr", RET | 1)
-            e.run(routine("block_mix"), 0x0804C34C)
+            e.run(routine("block_mix"), 0x0804C4B0)
             e.w32(CYCCNT, end)
-            e.run(0x0804C34C, RET)
+            e.run(0x0804C4B0, RET)
         e.uc.mem_write(0x24006000, struct.pack("<BBHHH", 0xC0, 0xB1, 0, 0, 256))
         e.reg("r0", 0x24007000)
         e.reg("r1", 0x24006000)
         e.reg("r2", 0x40)
         e.reg("lr", RET | 1)
         e.uc.emu_start(routine("vendor_request") | 1, 0, count=2000)
-        self.assertEqual(e.reg("pc"), 0x080649A8)
+        self.assertEqual(e.reg("pc"), 0x08065274)
         reply = bytes(e.uc.mem_read(REPLY, e.reg("r2")))
         with tempfile.TemporaryDirectory() as d:
             exe, raw = os.path.join(d, "bbstat"), os.path.join(d, "reply.bin")
@@ -424,7 +428,7 @@ class Patcher(unittest.TestCase):
         self.assertIsNone(pb.identify_full(bytes(changed), m, ADDONS))
 
 
-@unittest.skipUnless(FIRMWARE, "set BLUEBOX_BIN to the official desktop 1.5.2 BLUEBOX.BIN")
+@unittest.skipUnless(FIRMWARE, "set BLUEBOX_BIN to the official desktop 1.5.5 BLUEBOX.BIN")
 class RealFirmware(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -437,7 +441,7 @@ class RealFirmware(unittest.TestCase):
         self.assertEqual(pb.build(self.out, M, ADDONS, "patched"), pb.build(self.data, M, ADDONS, "patched"))
 
     def test_bcd_device(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x08076230 - BASE + 12)[0], 0x0163)
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x08076BD8 - BASE + 12)[0], 0x0165)
 
     def test_only_the_class_table_points_into_the_new_code(self):
         code = [(int(p["address"], 16), int(p["address"], 16) + len(bytes.fromhex(p["old"])))
@@ -447,7 +451,7 @@ class RealFirmware(unittest.TestCase):
             v = int.from_bytes(self.out[o:o + 4], "little") & ~1
             if any(lo <= v < hi for lo, hi in code):
                 found.append(o + BASE)
-        self.assertEqual(found, [0x080761F8, 0x0807621C])
+        self.assertEqual(found, [0x08076BA0, 0x08076BC4])
 
     def test_the_counters_ram_is_unused_by_both_cores(self):
         for o in range(0, len(self.data) - 3, 2):

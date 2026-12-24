@@ -96,14 +96,14 @@ class Table(unittest.TestCase):
         self.assertEqual(len(labels), 3)
         for p in labels:
             self.assertEqual(int.from_bytes(bytes.fromhex(p["new"]), "little"), where)
-            self.assertEqual(int.from_bytes(bytes.fromhex(p["old"]), "little"), 0x08146BD0,
-                             "each label pointed at the official \"1.5.2\"")
+            self.assertEqual(int.from_bytes(bytes.fromhex(p["old"]), "little"), 0x0814727C,
+                             "each label pointed at the official \"1.5.5\"")
 
     def test_the_official_version_string_is_left_alone(self):
-        # its last byte is also the "2" in option lists and a keypad (linker tail merging)
+        # its last byte is also the "5" in option lists (linker tail merging)
         for a, old, _, p in sites():
             with self.subTest(p["address"]):
-                self.assertFalse(a < 0x08146BD6 and a + len(old) > 0x08146BD0)
+                self.assertFalse(a < 0x08147282 and a + len(old) > 0x0814727C)
 
     def test_patcher_html_matches_the_table(self):
         r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "build_html.py"), "--check"],
@@ -114,30 +114,28 @@ class Table(unittest.TestCase):
 class CaptureTrim(unittest.TestCase):
     """The capture routine run on an emulated Cortex-M (Thumb), on ring states around its limits."""
 
-    RING, RET, SIZE = 0x24001000, 0x0800_0100, 0x900
+    RING, RET, SIZE, FILTER = 0x24001000, 0x0800_0100, 0x900, 0x2400009C
 
     def run_trim(self, write, read):
+        """The new read position, and the steering's smoothed fill (192 frames before)."""
         if unicorn is None:
             self.skipTest("unicorn not installed")
         p = next(p for p in M["patches"] if "code" in p)
-        code_at = int(p["address"], 16)
-        uc = unicorn.Uc(unicorn.UC_ARCH_ARM, unicorn.UC_MODE_THUMB | unicorn.UC_MODE_MCLASS)
-        uc.mem_map(0x08000000, 0x200000)
-        uc.mem_map(0x24000000, 0x10000)
-        uc.mem_write(code_at, bytes.fromhex(p["new"]))
-        uc.mem_write(self.RET, b"\x00\xbf")                       # nop: where "bx lr" returns to
-        ring = struct.pack("<IIIIII", 0x24002000, self.SIZE, 6, 0, write, read)
-        uc.mem_write(self.RING, ring)
-        uc.reg_write(uc_arm.UC_ARM_REG_R0, self.RING)
+        uc = emulator()
+        uc.mem_write(self.RET, b"\x00\xbf")                       # nop: where it returns to
+        uc.mem_write(self.RING, struct.pack("<IIIIII", 0x24002000, self.SIZE, 6, 0, write, read))
+        w32(uc, self.FILTER, 192 << 8)
+        keep = {"R0": self.RING, "R2": 0x2AAAAAAB, "R4": 0x24003000, "R5": 0x240001E0, "R7": self.FILTER,
+                "R8": 8, "R9": 9, "R10": 10, "R11": 11}
+        for r, v in keep.items():
+            uc.reg_write(getattr(uc_arm, "UC_ARM_REG_" + r), v)
         uc.reg_write(uc_arm.UC_ARM_REG_LR, self.RET | 1)
-        uc.reg_write(uc_arm.UC_ARM_REG_SP, 0x24008000)
-        uc.emu_start(code_at | 1, self.RET, count=64)
-        self.assertEqual(uc.reg_read(uc_arm.UC_ARM_REG_PC), self.RET, "returned")
-        r2, r6 = uc.reg_read(uc_arm.UC_ARM_REG_R2), uc.reg_read(uc_arm.UC_ARM_REG_R6)
-        stored = struct.unpack("<I", uc.mem_read(self.RING + 0x14, 4))[0]
-        self.assertEqual(r2, write, "r2 is the write position, as the instruction it replaces gave")
-        self.assertEqual(r6, stored, "r6 is the read position, as stored")
-        return stored
+        run_to(uc, int(p["address"], 16), self.RET)
+        for r, v in keep.items():
+            self.assertEqual(uc.reg_read(getattr(uc_arm, "UC_ARM_REG_" + r)), v, r + " is in use where it's called")
+        self.assertEqual(uc.reg_read(uc_arm.UC_ARM_REG_LR), 0x2400951C, "lr as the replaced instruction loaded it")
+        self.assertEqual(r32(uc, self.RING + 0x10), write)
+        return r32(uc, self.RING + 0x14), r32(uc, self.FILTER) / 256
 
     def fill(self, write, read):
         return (write - read) % self.SIZE // 6
@@ -147,19 +145,20 @@ class CaptureTrim(unittest.TestCase):
             if self.fill(write, read) > 192:
                 continue
             with self.subTest(write=write, read=read):
-                self.assertEqual(self.run_trim(write, read), read)
+                self.assertEqual(self.run_trim(write, read), (read, 192))
 
     def test_trimmed_to_96_above_192(self):
         for write, read in ((1158, 0), (0x900 - 6, 0), (0, 6), (300, 306), (1998, 96)):
             with self.subTest(write=write, read=read):
                 self.assertGreater(self.fill(write, read), 192)
-                new_read = self.run_trim(write, read)
+                new_read, smoothed = self.run_trim(write, read)
+                self.assertEqual(smoothed, 96, "the steering starts from the new fill")
                 self.assertEqual(self.fill(write, new_read), 96)
                 self.assertEqual(new_read % 6, 0, "on a frame")
                 self.assertLess(new_read, self.SIZE)
 
 
-INTEG, FB = 0x24009418, 0x2400941C
+INTEG, FB = 0x24009508, 0x2400950C
 
 
 def emulator(image=None):
@@ -274,7 +273,7 @@ class Patcher(unittest.TestCase):
         self.assertIsNone(pb.identify(bytes(changed), m))
 
 
-@unittest.skipUnless(FIRMWARE, "set BLUEBOX_BIN to the official desktop 1.5.2 BLUEBOX.BIN")
+@unittest.skipUnless(FIRMWARE, "set BLUEBOX_BIN to the official desktop 1.5.5 BLUEBOX.BIN")
 class RealFirmware(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -289,7 +288,7 @@ class RealFirmware(unittest.TestCase):
         self.assertEqual(pb.identify(out, M), "patched")
         self.assertEqual(pb.convert(out, M, restore=True), self.data)
 
-    def test_screens_read_the_new_version_and_the_lists_keep_their_2(self):
+    def test_screens_read_the_new_version_and_the_lists_keep_their_5(self):
         out = pb.convert(self.data, M, restore=False)
 
         def u32(a):
@@ -299,14 +298,14 @@ class RealFirmware(unittest.TestCase):
             o = a - BASE
             return out[o:out.index(b"\0", o)].decode()
 
-        for lit in (0x081315A0, 0x0813A1F4, 0x08141AB4):
+        for lit in (0x08131CD8, 0x0813A8C4, 0x08142184):
             self.assertEqual(cstr(u32(lit)), M["shows"])
-        self.assertEqual(cstr(0x08146BD0), "1.5.2")
-        for table in (0x0814BF54, 0x0814C790):   # option lists / keypad: "1", "2", "3", ...
-            self.assertEqual([cstr(u32(table + 4 * k)) for k in (-1, 0, 1)], ["1", "2", "3"])
+        self.assertEqual(cstr(0x0814727C), "1.5.5")
+        for table in (0x0814C640, 0x0814CE7C):   # option lists: "4", "5", "6", ...
+            self.assertEqual([cstr(u32(table + 4 * k)) for k in (-1, 0, 1)], ["4", "5", "6"])
 
     def test_the_gap_is_empty_and_nothing_points_into_what_the_patch_adds(self):
-        self.assertFalse(any(self.data[0x0808A0D0 - BASE:0x080E0000 - BASE]))
+        self.assertFalse(any(self.data[0x0808AA7C - BASE:0x080E0000 - BASE]))
         added = [(a, a + len(old)) for a, old, _, _ in sites() if not any(old)]
         self.assertEqual(len(added), 4, "the version text, the capture routine and the two feedback routines")
         for o in range(0, len(self.data) - 3, 4):   # aligned words: literal pools and tables
@@ -320,11 +319,11 @@ class RealFirmware(unittest.TestCase):
         uc = emulator(out)
         w32(uc, INTEG, integ)
         uc.reg_write(uc_arm.UC_ARM_REG_R1, free)
-        uc.reg_write(uc_arm.UC_ARM_REG_R4, 0x24009490)           # the window's counters, as the code before sets
-        uc.reg_write(uc_arm.UC_ARM_REG_R6, 0x240094CC)           # loaded just before, at 0x08065cd8
+        uc.reg_write(uc_arm.UC_ARM_REG_R4, 0x24009588)           # the window's counters, as the code before sets
+        uc.reg_write(uc_arm.UC_ARM_REG_R6, 0x240095C4)           # loaded just before, at 0x0806664c
         uc.reg_write(uc_arm.UC_ARM_REG_R5, rate_sum)
-        uc.reg_write(uc_arm.UC_ARM_REG_R0, 0x24009500)
-        run_to(uc, 0x08065CDE, 0x08065D4A)
+        uc.reg_write(uc_arm.UC_ARM_REG_R0, 0x24009700)
+        run_to(uc, 0x08066652, 0x080666BE)
         return r32(uc, INTEG), r32(uc, FB)
 
     @staticmethod
@@ -367,8 +366,8 @@ class RealFirmware(unittest.TestCase):
         out = pb.convert(self.data, M, restore=False)
         uc = emulator(out)
         w32(uc, INTEG, 300)
-        w32(uc, 0x24009484, 0x24009600)                          # the feedback endpoint's buffer
-        run_to(uc, 0x08065266, 0x08065292)
+        w32(uc, 0x2400957C, 0x24009600)                          # the feedback endpoint's buffer
+        run_to(uc, 0x08065B92, 0x08065BBE)
         self.assertEqual(r32(uc, INTEG), 0)
         self.assertEqual(r32(uc, FB), 0xC0000, "and the feedback starts at 48 kHz, as before")
 
@@ -378,23 +377,77 @@ class RealFirmware(unittest.TestCase):
         out = pb.convert(self.data, M, restore=False)
         uc = emulator(out)
         ring = 0x24009800
-        w32(uc, 0x240001D8, ring)
+        w32(uc, 0x240001DC, ring)
         for off, v in ((0x00, 0x24009A00), (0x04, 0x900), (0x08, 6), (0x10, 0x123), (0x14, 0x456), (0x1C, 1)):
             w32(uc, ring + off, v)
         uc.reg_write(uc_arm.UC_ARM_REG_R1, 1)                    # the new alternate setting
-        run_to(uc, 0x080651FA, 0x0806521E)                       # up to the memset of the buffer
+        run_to(uc, 0x08065B26, 0x08065B4A)                       # up to the memset of the buffer
         self.assertEqual(r32(uc, ring + 0x14), 0, "read index")
         self.assertEqual(r32(uc, ring + 0x10), 144 * 6, "write index: 144 frames, the loop's target")
         self.assertEqual(r32(uc, ring + 0x18), 1)
         self.assertEqual(r32(uc, ring + 0x1C), 0, "running cleared")
         self.assertEqual(uc.reg_read(uc_arm.UC_ARM_REG_R2), 0x900, "the memset still clears the whole ring")
 
+    def capture(self, image, ms, start_fill, drift=0.0):
+        """The firmware's own capture IN handler, a packet a millisecond, against an engine writing 32-frame
+        blocks at 48 kHz + drift frames/s. Returns (frames sent, fill in frames after) for each packet."""
+        if unicorn is None:
+            self.skipTest("unicorn not installed")
+        uc = emulator(image)
+        ring, buf = 0x24009800, 0x24009A00
+        w32(uc, 0x240001D8, 48000)
+        w32(uc, 0x2400957C, 0x2400B000)
+        w32(uc, 0x24009578, 0x2400B000)
+        w32(uc, 0x2400009C, struct.unpack_from("<i", image, 0x0808A92C - BASE)[0])   # as start-up copies it
+        w32(uc, 0x240001E0, ring)
+        write = start_fill * 6 % 0x900
+        read = 0
+        for off, v in ((0, buf), (4, 0x900), (8, 6), (0x10, write), (0x14, read), (0x18, 1), (0x1C, 1)):
+            w32(uc, ring + off, v)
+        sent = []
+
+        def transmit(u, addr, size, _):                          # the USB core's "send this": note the length
+            sent.append(u.reg_read(uc_arm.UC_ARM_REG_R3) // 6)
+            u.reg_write(uc_arm.UC_ARM_REG_PC, u.reg_read(uc_arm.UC_ARM_REG_LR))
+        uc.hook_add(unicorn.UC_HOOK_CODE, transmit, begin=0x08066E7C, end=0x08066E7C)
+        ret, due, fill, out = 0x08000100, 0.0, start_fill, []
+        uc.mem_write(ret, b"\x00\xbf")
+        for _ in range(ms):
+            due += 48 + drift / 1000
+            while due >= 32:
+                due -= 32
+                if fill + 32 < 384:                              # the writer drops what doesn't fit
+                    fill += 32
+                    write = (write + 192) % 0x900
+            w32(uc, ring + 0x10, write)
+            uc.reg_write(uc_arm.UC_ARM_REG_R0, 0x2400A800)
+            uc.reg_write(uc_arm.UC_ARM_REG_R1, 0x82)
+            uc.reg_write(uc_arm.UC_ARM_REG_LR, ret | 1)
+            run_to(uc, 0x08065D3C, ret, count=5000)
+            fill = (write - r32(uc, ring + 0x14)) % 0x900 // 6
+            out.append((sent[-1], fill))
+        self.assertEqual(len(sent), ms)
+        return out
+
+    def test_the_official_steering_holds_192_frames(self):
+        out = self.capture(self.data, 4000, 380)
+        self.assertGreater(out[500][1], 250, "the backlog goes slowly")
+        self.assertTrue(all(130 <= f <= 210 for _, f in out[-500:]), "then it holds about 192")
+
+    def test_capture_is_held_at_96_frames(self):
+        out_image = pb.convert(self.data, M, restore=False)
+        for start, drift in ((380, 0), (96, 0), (180, 0), (96, 20), (96, -20)):    # 20 frames/s: 417 ppm
+            with self.subTest(start=start, drift=drift):
+                out = self.capture(out_image, 4000, start, drift)
+                self.assertTrue(all(47 <= n <= 49 for n, _ in out), "never a short packet, never over 294 bytes")
+                self.assertTrue(all(16 <= f <= 120 for _, f in out[1500:]), "after each packet, around the target")
+
     def test_descriptors_as_the_host_will_read_them(self):
         out = pb.convert(self.data, M, restore=False)
-        dev = out[0x08076230 - BASE:0x08076230 - BASE + 18]
+        dev = out[0x08076BD8 - BASE:0x08076BD8 - BASE + 18]
         self.assertEqual(dev[:2], b"\x12\x01")
-        self.assertEqual(struct.unpack_from("<H", dev, 12)[0], 0x0162, "bcdDevice 1.62")
-        cfg = 0x08089F90 - BASE
+        self.assertEqual(struct.unpack_from("<H", dev, 12)[0], 0x0164, "bcdDevice 1.64")
+        cfg = 0x0808A93C - BASE
         total = struct.unpack_from("<H", out, cfg + 2)[0]
         mps, j = {}, cfg
         while j < cfg + total:

@@ -1,12 +1,20 @@
 # Routing add-on: how it hooks the audio engine
 
 The routing add-on (`addons/routing.json`, built from `src/rt_m7.c` and `src/rt_m4.c` by
-`tools/routing_build.py`) goes on top of latency patch 1.1.5 (1.1.4 up to routing 0.4.3). Version 0.4.7 has **split cue** (the audio
-path, 0.1.0, and the screens to set it, 0.2.x) the **USB send bus** (0.3.0) and **USB In**, the USB return as a track's input (0.4.0). It reports `bcdDevice` 1.90 and
+`tools/routing_build.py`) goes on top of latency patch 1.2.0 (1.1.5 for 0.4.4-0.4.7, 1.1.4 before). Version 0.5.0 has **split cue** (the audio
+path, 0.1.0, and the screens to set it, 0.2.x) the **USB send bus** (0.3.0) and **USB In**, the USB return as a track's input (0.4.0). It reports `bcdDevice` 1.92 and
 shows **1.6SU**.
 
-Addresses are flash addresses in the official desktop 1.5.2 `BLUEBOX.BIN` (the file's first byte is at
+Addresses are flash addresses in the official desktop 1.5.5 `BLUEBOX.BIN` (the file's first byte is at
 `0x08040000`). Everything below was read from that file.
+
+**0.5.0 moved everything from the official 1.5.2 to 1.5.5** (1.5.2's addresses are in this file at commit `e288eec`).
+The structures and offsets are the same; the code that differs at the hooks:
+
+- USB Rcv keeps the audio object + `0x1000` in `r7` (was `r3`), reads its channel mask into `r4` (was `r2`) and its port
+  into `r8` (was `r1`), and reads the port even when it is off. Its stack copy of the channel table is where it was.
+- The final stage keeps its buffer table in `r5` (was `r6`).
+- The settings table holds one more id (`0x20b`, new in 1.5.5), so the limit in `rt_def_count` / `rt_def_max` is `0x20b`.
 
 ## The engine, as far as routing needs it
 
@@ -15,22 +23,22 @@ by posting events.
 
 | Thing | Where | Layout |
 |---|---|---|
-| Graph context | engine `+0x50c8` | event queues at `+4 + node × 0x604` (24-byte events, count at `+0x600`, up to 64); buses at `+0x150e4 + port × 20` (`0x0805331c`) |
+| Graph context | engine `+0x50c8` | event queues at `+4 + node × 0x604` (24-byte events, count at `+0x600`, up to 64); buses at `+0x150e4 + port × 20` (`0x080534f4`) |
 | Event | | `+0` type (`0x39` = set a parameter), `+8` target, `+0xc` id (16 bits), `+0x10` value |
-| Event routing | `0x08051a8c` | targets `0x18`/`0x19` are global (queue `0x18`); every other event goes to queue `0x0c` and to the target's own queue |
+| Event routing | `0x08051c4c` | targets `0x18`/`0x19` are global (queue `0x18`); every other event goes to queue `0x0c` and to the target's own queue |
 | Bus | | `+0` capacity, `+4` frames (0 = capacity), `+8`/`+0xc` left/right float buffers, `+0x10` silent (the first write zeroes it), `+0x11` stereo (0: the left channel only) |
 | Bus ports | | `0`–`11` track inputs, `0x0c` main, `0x0d`/`0x0e` FX sends, `0x0f` phones (CUE), `0x10` OUT2, `0x11` OUT3 |
-| Send record | `0x18` bytes | `+0` on, `+4` level (linear), `+8` value as set, `+0xc` idle, `+0x10` gain now, `+0x14` target. `0x08052198(send, source, bus)` ramps the gain and adds the source into the bus; `0x0805211c(send, value)` sets it |
-| Mixer node | vtable `0x0806af2c`, process `0x0804fbac` | strip count `+0xe68`, strips of `0x130` from `+0x20`. Per-track events `0x15d` CUE, `0x15e` OUT2, `0x15f` OUT3 (jump table `0x0804fc14`): value / 1000 through `0x08056830`, then set on both the pre- and post-fader record |
-| Channel strip | `0x0804f774` | `+6`/`+0xa` input selected; `+0x14` its post-fader bus; sends pre/post: `0x0d` `+0x40`/`+0x58`, `0x0e` `+0x70`/`+0x88`, phones `+0xa0`/`+0xb8`, OUT2 `+0xd0`/`+0xe8`, OUT3 `+0x100`/`+0x118`. Pre-fader sends read the track's input bus (port = track), post-fader ones the strip's own bus. The strip has no room for another send |
-| Output node | vtable `0x0806a9f4`, process `0x0804e21c` | applies the main, phones (`+0x8c`), OUT2 (`+0xac`) and OUT3 (`+0xcc`) level stages to their buses in place; `+0x88` set = Phones Src MAIN (main is copied over the phones bus) |
-| Final stage | `0x08051f1a` | copies the buses to the codec's buffers: phones to table `+0`/`+4`, main `+8`/`+0xc`, OUT2 `+0x10`/`+0x14`. OUT 2 Mode (global id `0x18c`, flag at context `+0x1b61a`, set = Stereo): Stereo copies the OUT2 bus; Mono puts OUT2 in mono on the left and OUT3 in mono on the right (`0x0804d0ac`, (L + R) / 2) |
-| USB Send | `0x0804c9c8`, used at `0x0804c452` | audio object `+0x1500` picks which codec output pair is copied to the USB capture buffer |
-| USB Rcv | `0x0804c6a4` | USB playback is written over the chosen port's two input channels (`+0x14fc`) |
+| Send record | `0x18` bytes | `+0` on, `+4` level (linear), `+8` value as set, `+0xc` idle, `+0x10` gain now, `+0x14` target. `0x0805236c(send, source, bus)` ramps the gain and adds the source into the bus; `0x080522f0(send, value)` sets it |
+| Mixer node | vtable `0x0806b8cc`, process `0x0804fd5c` | strip count `+0xe68`, strips of `0x130` from `+0x20`. Per-track events `0x15d` CUE, `0x15e` OUT2, `0x15f` OUT3 (jump table `0x0804fdc4`): value / 1000 through `0x08056998`, then set on both the pre- and post-fader record |
+| Channel strip | `0x0804f924` | `+6`/`+0xa` input selected; `+0x14` its post-fader bus; sends pre/post: `0x0d` `+0x40`/`+0x58`, `0x0e` `+0x70`/`+0x88`, phones `+0xa0`/`+0xb8`, OUT2 `+0xd0`/`+0xe8`, OUT3 `+0x100`/`+0x118`. Pre-fader sends read the track's input bus (port = track), post-fader ones the strip's own bus. The strip has no room for another send |
+| Output node | vtable `0x0806b394`, process `0x0804e3ac` | applies the main, phones (`+0x8c`), OUT2 (`+0xac`) and OUT3 (`+0xcc`) level stages to their buses in place; `+0x88` set = Phones Src MAIN (main is copied over the phones bus) |
+| Final stage | `0x080520f2` | copies the buses to the codec's buffers: phones to table `+0`/`+4`, main `+8`/`+0xc`, OUT2 `+0x10`/`+0x14`. OUT 2 Mode (global id `0x18c`, flag at context `+0x1b62a`, set = Stereo): Stereo copies the OUT2 bus; Mono puts OUT2 in mono on the left and OUT3 in mono on the right (`0x0804d23c`, (L + R) / 2) |
+| USB Send | `0x0804cb44`, used at `0x0804c5b6` | audio object `+0x1500` picks which codec output pair is copied to the USB capture buffer |
+| USB Rcv | `0x0804c808` | USB playback is written over the chosen port's two input channels (`+0x14fc`) |
 
 ## Split cue
 
-New settings. Their ids are free in both cores and below `0x20a`, the end of the M4's definitions table:
+New settings. Their ids are free in both cores and up to `0x20b`, the end of the M4's definitions table:
 
 | Id | Kept in | Sent with target | Value | Saved as |
 |---|---|---|---|---|
@@ -45,17 +53,17 @@ from the strip's own CUE records every block.
 
 | Site | Was | Now |
 |---|---|---|
-| `0x0812c768`, `0x0812c8fe` (MIXER), `0x08132f5e`, `0x08133184` (TRACK; the second of each for Source None) | `bl 0x0812d44a` / `bl 0x0814155e` (a track's meter: mono or stereo, from its Source) | `rt_meter_mono`: the USB In track's meter is stereo (0.4.4) |
-| `0x08065d16` (USB IRQ, the clock loop's integrator step; patch 1.1.2's `bl 0x080dff54`) | `bl 0x080dff54` | `bl rt_fb_integ_hook`: as 1.1.2, and a window flagged by `rt_mix` (playback ring under 48 frames, or the silent counter `0x24009490` set) is left out of the integrator, so a host stall doesn't wind it up (0.4.6) |
-| `0x08136094`, `0x081360f4` (a setting's choice count and maximum, from its definition) | `ldr r3, [pc, #...]` | `b.w rt_def_count` / `b.w rt_def_max`: as stock, except USB In, which offers OFF and the project's tracks (Chan Count, `0x113`) (0.4.6) |
-| `0x081248f8` (recording starts: each rec-enabled track's Source; None makes no file, In L / In R a mono one) | `bl 0x08120234` | `bl rt_rec_source`: the USB In track reads as a stereo input, so it records in stereo even with Source None (0.4.7). The audio core records the track itself, so the file holds the USB return |
-| `0x0804c37c` (engine loop, `bl 0x08051a8c`: routes each event from the screens core) | `bl 0x08051a8c` | `bl rt_route_hook`: the routing code sees every event before it is queued, then the router runs. A node's queue (`0x0804e1e8`) holds 64 events and drops the rest silently, and a project load sends more than that, so from 0.4.3 the routing settings no longer depend on the queue (a saved USB In did nothing after power-on until it was changed) |
-| `0x0804fd96` (mixer, after the strip loop) | `movs r1, #0xd; mov r0, r7` | `bl rt_mix_hook`: reads the mixer's and the global queue for `0x1d9`/`0x1da`, clears the CUE B bus, adds every strip with an input into it (in Mono only), then does the two instructions |
-| `0x08051f74` (final stage, phones right) | `bl 0x08055c5c` (copy) | `bl rt_phones_hook`: the copy, then in Mono rewrites both phones channels. The CUE B bus is used once: a block the mixer didn't refill gives silence, not a repeat |
-| `0x0804f9a6` (channel strip, level for the screens) | `vldr s1, [r4, #0x30]` | `bl rt_level_hook`: when the MIXER page shows CUE B (mixer `+0xe6c` = `0x1d9`), the track's CUE B value; the page's faders are drawn from this level, so without it CUE B's faders didn't move |
-| `0x0806aa00` (output node vtable, process) | `0x0804e21d` | `rt_out`: notes the node's address (phones level, Phones Src), then the official process |
-| `0x0807623c` | `bcdDevice` 1.62 | 1.90 (0.4.4-0.4.6 were 1.84-1.89; 0.2.0-0.4.3 were 1.70-1.83, on patch 1.1.4) |
-| `0x080dff00` | "1.5.4u" | "1.6SU" (0.2.3-0.3.0: "1.5.4r") |
+| `0x0812cea0`, `0x0812d036` (MIXER), `0x08133696`, `0x081338bc` (TRACK; the second of each for Source None) | `bl 0x0812db82` / `bl 0x08141c2e` (a track's meter: mono or stereo, from its Source) | `rt_meter_mono`: the USB In track's meter is stereo (0.4.4) |
+| `0x0806668a` (USB IRQ, the clock loop's integrator step; patch 1.1.2's `bl 0x080dff54`) | `bl 0x080dff54` | `bl rt_fb_integ_hook`: as 1.1.2, and a window flagged by `rt_mix` (playback ring under 48 frames, or the silent counter `0x24009588` set) is left out of the integrator, so a host stall doesn't wind it up (0.4.6) |
+| `0x08136768`, `0x081367c8` (a setting's choice count and maximum, from its definition) | `ldr r3, [pc, #...]` | `b.w rt_def_count` / `b.w rt_def_max`: as stock, except USB In, which offers OFF and the project's tracks (Chan Count, `0x113`) (0.4.6) |
+| `0x08124f94` (recording starts: each rec-enabled track's Source; None makes no file, In L / In R a mono one) | `bl 0x08120848` | `bl rt_rec_source`: the USB In track reads as a stereo input, so it records in stereo even with Source None (0.4.7). The audio core records the track itself, so the file holds the USB return |
+| `0x0804c4e0` (engine loop, `bl 0x08051c4c`: routes each event from the screens core) | `bl 0x08051c4c` | `bl rt_route_hook`: the routing code sees every event before it is queued, then the router runs. A node's queue (`0x0804e378`) holds 64 events and drops the rest silently, and a project load sends more than that, so from 0.4.3 the routing settings no longer depend on the queue (a saved USB In did nothing after power-on until it was changed) |
+| `0x0804ff46` (mixer, after the strip loop) | `movs r1, #0xd; mov r0, r7` | `bl rt_mix_hook`: reads the mixer's and the global queue for `0x1d9`/`0x1da`, clears the CUE B bus, adds every strip with an input into it (in Mono only), then does the two instructions |
+| `0x0805214c` (final stage, phones right) | `bl 0x08055dc4` (copy) | `bl rt_phones_hook`: the copy, then in Mono rewrites both phones channels. The CUE B bus is used once: a block the mixer didn't refill gives silence, not a repeat |
+| `0x0804fb56` (channel strip, level for the screens) | `vldr s1, [r4, #0x30]` | `bl rt_level_hook`: when the MIXER page shows CUE B (mixer `+0xe6c` = `0x1d9`), the track's CUE B value; the page's faders are drawn from this level, so without it CUE B's faders didn't move |
+| `0x0806b3a0` (output node vtable, process) | `0x0804e3ad` | `rt_out`: notes the node's address (phones level, Phones Src), then the official process |
+| `0x08076be4` | `bcdDevice` 1.64 | 1.92 (0.2.0-0.4.7, on the official 1.5.2, were 1.70-1.91) |
+| `0x080dff00` | "1.5.5u" | "1.6SU" (0.2.3-0.3.0: "1.5.4r") |
 
 The code is at `0x080d0000` (under 1 KB, room to `0x080d4000`), clear of the patch's routines
 (`0x080dfa00`–`0x080dffff`). Its state is at `0x2404c400`–`0x2404d000` (0.2.x-0.3.x: to `0x2404cc00`), above the metrics add-on's
@@ -67,36 +75,36 @@ How the interface core keeps settings, as far as split cue needs it:
 
 | Thing | Where | Layout |
 |---|---|---|
-| Definitions | table at `*0x3001eb30`, `0x1c` bytes per id, ids up to `0x20a` (`0x08134c04`) | `+0` id, `+2` kind (`5` = list, `8` = send level), `+4` label, `+8` list names, `+0xc` list count, `+0x10`/`+0x14` min/max, `+0x18` the key a project saves it under (`0x08136134`). Made at start-up by `0x08134cc4`, through `0x08134c8c` (a value) and `0x08134c38` (a list) |
-| Settings | object `0x300173d0` | track sets at `+0xc08 + track × 0x30`, MAIN's at `+0xe78`. A set: `+4` entries (8 bytes: id, value), `+0xa` count, `+0xc` room (`0x44`). Get `0x08120234`, write `0x08120264` (only ids already in the set), add `0x0812028e`. Defaults `0x081202b8` by kind: 1 track, 2 MAIN |
-| Setter | `0x08124b44(settings, &channel, id, value)` | writes the set and sends `(channel, id, value)` to the audio core (`0x08108784`); OUT 2 Mode is also sent to `0x18` |
-| Getter | `0x08121b50(settings, &channel, &id, &value)` | channel 0–11 a track, `0x0c` MAIN |
-| Save, load | `0x08120b84`, `0x08120c..` | every entry of a set whose id has a key; load starts from the defaults, so an older project gets CUE B 0 and CUE Mode Stereo |
-| Project apply | `0x08125630` | after defaults or a load, resends every entry of the track sets and of MAIN's to the audio core |
-| MAIN's rows | `0x0814ae70`, u16 ids, zero-terminated, room for 68 | what MAIN → B lists (`0x08121cf4`) |
-| TRACK page | interface root `*0x3000d9fc` `+0x2ae18`; refresh `0x08132900`; encoders event `0x32` (`0x08133194`) | knobs (`0x3d0`-byte widgets, class vtable `0x0814af64`): FX1 `+0xcf08`, FX2 `+0xd2d8`, CUE `+0xd6a8`, OUT2 `+0xda78`, OUT3 `+0xde48`. A knob: `+0x32` track, `+0x94` setting id, `+0x98` value, `+0x2d4` touching, `+0x2d8` this touch's turn. Events: `0x167` turn, `0x168` touch (1) / release (0), `0x169` tap (the knob posts `0x16a` to its page, which moves the encoders to the knob's row: `0x08132e38` sets `+0xebbc`, 1 = the sends row, 0 = the top row; a tap on a knob whose row is already selected does nothing) |
-| MIXER page | setup `0x0812e54c(page, mode)`, select `0x0812e2e0(page, index)` | `+0xd26c` mode (1 = sends); `+0xd270 + mode × 4` the selected index; `+0xbca0` the selected setting id; buttons `+0xbcc4 + i × 0xa0`, three rows `0x3c0` apart (sends: rows 1 and 2), labels `0x0813820c`, lit `0x08138220`. Sends index → id at `0x0814b7e8`: Pan, FX1, FX2, CUE, OUT2, OUT3, then two free. A fader shows any id through the getter (`0x0812dde8`). Each fader (strip `+0x250`) has 7 little arrows (`0xa4` bytes each from `+0x218`; range `0x081413ca`, position/shown `0x08141398`): 0 FX1, 1 FX2, 2 CUE, 3 OUT2, 4 OUT3, 5 Pan, 6 unused. The strip refresh sets them from the track's settings (value / 1000 × 60 − 60); a switch on the selected id picks the arrow shown (`0x0812d708`: Pan 5, FX1 0, FX2 1, CUE 2, OUT2 3, OUT3 4) |
+| Definitions | table at `*0x3001eef8`, `0x1c` bytes per id, ids up to `0x20b` (`0x0813533c`) | `+0` id, `+2` kind (`5` = list, `8` = send level), `+4` label, `+8` list names, `+0xc` list count, `+0x10`/`+0x14` min/max, `+0x18` the key a project saves it under (`0x08136808`). Made at start-up by `0x081353f8`, through `0x081353c0` (a value) and `0x0813536c` (a list) |
+| Settings | object `0x30017798` | track sets at `+0xc08 + track × 0x30`, MAIN's at `+0xe78`. A set: `+4` entries (8 bytes: id, value), `+0xa` count, `+0xc` room (`0x44`). Get `0x08120848`, write `0x08120878` (only ids already in the set), add `0x081208a2`. Defaults `0x081208cc` by kind: 1 track, 2 MAIN |
+| Setter | `0x08125264(settings, &channel, id, value)` | writes the set and sends `(channel, id, value)` to the audio core (`0x08108b08`); OUT 2 Mode is also sent to `0x18` |
+| Getter | `0x08122150(settings, &channel, &id, &value)` | channel 0–11 a track, `0x0c` MAIN |
+| Save, load | `0x08121180`, `0x081212..` | every entry of a set whose id has a key; load starts from the defaults, so an older project gets CUE B 0 and CUE Mode Stereo |
+| Project apply | `0x08125d68` | after defaults or a load, resends every entry of the track sets and of MAIN's to the audio core |
+| MAIN's rows | `0x0814b548`, u16 ids, zero-terminated, room for 68 | what MAIN → B lists (`0x081222f4`) |
+| TRACK page | interface root `*0x3000ddb0` `+0x2ae18`; refresh `0x08133038`; encoders event `0x32` (`0x081338cc`) | knobs (`0x3d0`-byte widgets, class vtable `0x0814b63c`): FX1 `+0xcf08`, FX2 `+0xd2d8`, CUE `+0xd6a8`, OUT2 `+0xda78`, OUT3 `+0xde48`. A knob: `+0x32` track, `+0x94` setting id, `+0x98` value, `+0x2d4` touching, `+0x2d8` this touch's turn. Events: `0x167` turn, `0x168` touch (1) / release (0), `0x169` tap (the knob posts `0x16a` to its page, which moves the encoders to the knob's row: `0x08133570` sets `+0xebbc`, 1 = the sends row, 0 = the top row; a tap on a knob whose row is already selected does nothing) |
+| MIXER page | setup `0x0812ec84(page, mode)`, select `0x0812ea18(page, index)` | `+0xd26c` mode (1 = sends); `+0xd270 + mode × 4` the selected index; `+0xbca0` the selected setting id; buttons `+0xbcc4 + i × 0xa0`, three rows `0x3c0` apart (sends: rows 1 and 2), labels `0x081388dc`, lit `0x081388f0`. Sends index → id at `0x0814bec0`: Pan, FX1, FX2, CUE, OUT2, OUT3, then two free. A fader shows any id through the getter (`0x0812e520`). Each fader (strip `+0x250`) has 7 little arrows (`0xa4` bytes each from `+0x218`; range `0x08141a9a`, position/shown `0x08141a68`): 0 FX1, 1 FX2, 2 CUE, 3 OUT2, 4 OUT3, 5 Pan, 6 unused. The strip refresh sets them from the track's settings (value / 1000 × 60 − 60); a switch on the selected id picks the arrow shown (`0x0812de40`: Pan 5, FX1 0, FX2 1, CUE 2, OUT2 3, OUT3 4) |
 
 | Site | Was | Now |
 |---|---|---|
-| `0x08135fec` (definitions, the last one) | `bl 0x08134c8c` (`0x117`) | `bl rt_defs`: that one, then CUE B (send, 0–1000, "CUE2:") and CUE Mode (list Stereo/Mono, "CUE Mode:") |
-| `0x08120534` (a track's defaults, the last) | `bl 0x0812028e` (`0x173`) | `bl rt_track_defaults`: then CUE B 0 |
-| `0x08120848` (MAIN's defaults, the last) | `bl 0x0812028e` (`0x162`) | `bl rt_main_defaults`: then CUE Mode Stereo |
-| `0x0814ae7e` (MAIN's rows) | `0x177` … | CUE Mode right under OUT 2 Mode, the rest one down |
-| `0x0814b7f4` (sends index 6) | 0 | CUE B |
-| `0x0812e4d8` (MIXER, a sends button) | `bl 0x0812e2e0` | `bl rt_select_button`: in Mono, CUE pressed while CUE is shown selects index 6 (CUE B) |
-| `0x0812e6a4` (MIXER setup, reselect) | `bl 0x0812e2e0` | `bl rt_select`: index 6 only in Mono (else CUE); the CUE button reads "CUE2" and stays lit while CUE B is shown |
-| `0x0814af94` (knob widgets' vtable, events) | `0x08127e99` | `rt_knob_event`: the official handler, then a second tap (event `0x169`, with `+0xebbc` already 1 before it) on the TRACK page's CUE knob in Mono rebinds it to CUE2 or back (`0x08127b84`) |
-| `0x08132ac8`, `0x08132aea`, `0x08132afc` (TRACK refresh, CUE knob) | `movw r3/r1/r2, #0x15d` | `bl rt_track_id_r3/r1/r2`: CUE2 while the knob shows it in Mono, else CUE; other registers kept |
-| `0x0812dfa0` (MIXER fader arrow) | `bhs.w 0x0812ddfc` (ids `0x174` and up) | `bhs.w rt_fader_hook`: with CUE2 selected, arrow 6, then the same return |
-| `0x0812df00` (MIXER strip refresh, after arrows 0-4) | `mov.w sb, #0` | `bl rt_arrow_hook`: arrow 6 set from the track's CUE2, shown in Mono; then `sb = 0` |
+| `0x081366d2` (definitions, the last one) | `bl 0x081353c0` (`0x117`) | `bl rt_defs`: that one, then CUE B (send, 0–1000, "CUE2:") and CUE Mode (list Stereo/Mono, "CUE Mode:") |
+| `0x08120b48` (a track's defaults, the last) | `bl 0x081208a2` (`0x173`) | `bl rt_track_defaults`: then CUE B 0 |
+| `0x08120e5c` (MAIN's defaults, the last) | `bl 0x081208a2` (`0x162`) | `bl rt_main_defaults`: then CUE Mode Stereo |
+| `0x0814b556` (MAIN's rows) | `0x177` … | CUE Mode right under OUT 2 Mode, the rest one down |
+| `0x0814becc` (sends index 6) | 0 | CUE B |
+| `0x0812ec10` (MIXER, a sends button) | `bl 0x0812ea18` | `bl rt_select_button`: in Mono, CUE pressed while CUE is shown selects index 6 (CUE B) |
+| `0x0812eddc` (MIXER setup, reselect) | `bl 0x0812ea18` | `bl rt_select`: index 6 only in Mono (else CUE); the CUE button reads "CUE2" and stays lit while CUE B is shown |
+| `0x0814b66c` (knob widgets' vtable, events) | `0x081285d1` | `rt_knob_event`: the official handler, then a second tap (event `0x169`, with `+0xebbc` already 1 before it) on the TRACK page's CUE knob in Mono rebinds it to CUE2 or back (`0x081282bc`) |
+| `0x08133200`, `0x08133222`, `0x08133234` (TRACK refresh, CUE knob) | `movw r3/r1/r2, #0x15d` | `bl rt_track_id_r3/r1/r2`: CUE2 while the knob shows it in Mono, else CUE; other registers kept |
+| `0x0812e6d8` (MIXER fader arrow) | `bhs.w 0x0812e534` (ids `0x174` and up) | `bhs.w rt_fader_hook`: with CUE2 selected, arrow 6, then the same return |
+| `0x0812e638` (MIXER strip refresh, after arrows 0-4) | `mov.w sb, #0` | `bl rt_arrow_hook`: arrow 6 set from the track's CUE2, shown in Mono; then `sb = 0` |
 
 The M4 code is at `0x080d4000` (about 1.6 KB, room to `0x080d6000`) and keeps no state.
 
 ## USB send bus (0.3.0)
 
 USB stays 2 channels. USB Send (`0x203`, MAIN) gets a fourth choice, **BUS** (value 3; the M7's setter
-`0x0804c9c8` stores it as is, from target `0x0c`). Every track gets a **USB** send (`0x1db`, 0-1000 like CUE,
+`0x0804cb44` stores it as is, from target `0x0c`). Every track gets a **USB** send (`0x1db`, 0-1000 like CUE,
 key `usbsend`) into a stereo USB bus; **USB Bus** (`0x1dc`, MAIN, under USB Send, key `usbmixtype`) picks
 Pre Fader (the track's input bus) or Post Fader (its post-fader bus, the default) for all tracks, as CUE Send
 (`0x174`) does for CUE. A mono source reaches both sides at the same level (the send routine copies a mono
@@ -104,12 +112,12 @@ bus to both); pan is not applied to a mono track's send.
 
 | Where | Stock | Now |
 |---|---|---|
-| `0x0804c452` (audio object, USB Send) | `ldr.w r3, [r6, #0x500]` | `bl rt_usb_hook`: notes whether USB Send is BUS (so the mixer fills the bus from the next block); BUS: copies the bus to the USB capture (`table +0x54/+0x58`) and goes on at `0x0804c47a`, past the stock copy; else `r3` as before |
-| `0x0804f9a6` (strip level report) | as above | also reports the track's USB value for `0x1db` |
-| sends table `0x0814b7f6` | index 7 = 0 | `0x1db` |
-| MAIN rows `0x0814ae76` | | USB Bus under USB Send, CUE Mode under OUT 2 Mode |
-| `0x08132dbc` (TRACK refresh) | OUT3 knob hidden (`+0x30` = 1) in OUT 2 Mode Stereo (the setting's 1; 0 is Mono) | always shown: in Stereo it is USB |
-| `0x08132bae`, `0x08132bd0`, `0x08132be2` (TRACK refresh, `movw r3/r1/r2, #0x15f`) | OUT3 | `rt_track_out3_*`: USB in Stereo; in Mono USB while the knob shows it |
+| `0x0804c5b6` (audio object, USB Send) | `ldr.w r3, [r6, #0x500]` | `bl rt_usb_hook`: notes whether USB Send is BUS (so the mixer fills the bus from the next block); BUS: copies the bus to the USB capture (`table +0x54/+0x58`) and goes on at `0x0804c5de`, past the stock copy; else `r3` as before |
+| `0x0804fb56` (strip level report) | as above | also reports the track's USB value for `0x1db` |
+| sends table `0x0814bece` | index 7 = 0 | `0x1db` |
+| MAIN rows `0x0814b54e` | | USB Bus under USB Send, CUE Mode under OUT 2 Mode |
+| `0x081334f4` (TRACK refresh) | OUT3 knob hidden (`+0x30` = 1) in OUT 2 Mode Stereo (the setting's 1; 0 is Mono) | always shown: in Stereo it is USB |
+| `0x081332e6`, `0x08133308`, `0x0813331a` (TRACK refresh, `movw r3/r1/r2, #0x15f`) | OUT3 | `rt_track_out3_*`: USB in Stereo; in Mono USB while the knob shows it |
 
 Screens: MIXER sends page, the OUT3 buttons read **USB** and are shown in OUT 2 Mode Stereo (the setup hides
 them there with their vtable `+0x2c`, 1; 0 shows them); in Mono, OUT3 pressed while OUT3 is shown selects USB (index
@@ -128,12 +136,12 @@ OFF.
 
 | Where | Stock | Now |
 |---|---|---|
-| `0x0806a924` (input node vtable, process `0x0804d1d8`) | | `rt_in`: the USB In track's record (node `+0x20 + t × 0x20`: `+0` port 0-5, `+4` kind 0 none / 1 L / 2 R / 3 stereo; count `+0x1a0`) becomes port 6, stereo; its own is kept |
-| `0x0804d2b6` (input node, a port's bus) | `bl 0x08053330` (context `+0x158a0 + port × 20`) | `rt_in_port`: port 6 is the USB return's bus (silent unless USB playback came this block) |
-| `0x0804c6c0`, `0x0804c6e4`, `0x0804c6fa` (USB Rcv `0x0804c6a4`: on switch `+0x14f7`, channel mask `+0x14f8`, port `+0x14fc`) | | while USB In is on: on, both channels, port 0, with port 0's two pointers in the routine's stack copy of the channel table (`sp + 8`/`+ 0xc`; port p's left and right are at `sp + 8 + 8p`/`sp + 0xc + 8p`) swapped for the USB return's buffers (cleared first) |
+| `0x0806b2c4` (input node vtable, process `0x0804d368`) | | `rt_in`: the USB In track's record (node `+0x20 + t × 0x20`: `+0` port 0-5, `+4` kind 0 none / 1 L / 2 R / 3 stereo; count `+0x1a0`) becomes port 6, stereo; its own is kept |
+| `0x0804d446` (input node, a port's bus) | `bl 0x08053508` (context `+0x158a0 + port × 20`) | `rt_in_port`: port 6 is the USB return's bus (silent unless USB playback came this block) |
+| `0x0804c818`, `0x0804c84a`, `0x0804c854` (USB Rcv `0x0804c808`: on switch `+0x14f7`, channel mask `+0x14f8`, port `+0x14fc`) | | while USB In is on: on, both channels, port 0, with port 0's two pointers in the routine's stack copy of the channel table (`sp + 8`/`+ 0xc`; port p's left and right are at `sp + 8 + 8p`/`sp + 0xc + 8p`) swapped for the USB return's buffers (cleared first) |
 | mixer strip `+6` (source kind, from `0x112`; 0 = the strip is skipped) | | `rt_mix`: 3 for the USB In track, its own put back after |
 
-Order per block: USB Rcv (`0x08040ffc`), then the graph (input node, mixer, ...), then USB Send. The state now
+Order per block: USB Rcv (`0x08041022`), then the graph (input node, mixer, ...), then USB Send. The state now
 ends at `0x2404d000` (a test checks no firmware code refers to that RAM; the M7's interrupt stack starts at
 `0x24050000`, 12 KB above).
 
@@ -145,7 +153,7 @@ sources reach both sides, Stereo mixes nothing, the phones split, Stereo and Pho
 and the mixer hook leaves the registers the mixer needs. Screens: the definitions (and the key a project
 saves under) as the firmware reads them, both defaults made by the firmware's own defaults routine,
 MAIN's rows, the MIXER page's CUE / CUE B and OUT3 / USB selection, labels, lights and fader arrows, the
-TRACK page's CUE and OUT3 knobs, and the USB bus (post and pre fader, the copy to USB, stock choices untouched), with the page's
+TRACK page's CUE and OUT3 knobs, USB In through the whole USB Rcv routine, and the USB bus (post and pre fader, the copy to USB, stock choices untouched), with the page's
 drawing routines replaced by recorders. The firmware's DSP routines use the M7's double-precision FPU, which unicorn's M-profile models
 can't run, so the tests run them on an A-profile core in Thumb state.
 

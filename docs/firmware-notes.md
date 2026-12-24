@@ -1,4 +1,40 @@
-# bluebox desktop 1.5.2: the USB audio path
+# bluebox desktop: the USB audio path
+
+## Official 1.5.5 (patch 1.2.0)
+
+SHA-256 `62c1104b…95fd0357`, 1,104,388 bytes. The layout is that of 1.5.2, described below, but almost all code
+and RAM moved. **The addresses in the rest of this page are 1.5.2's.** The ones that matter in 1.5.5:
+
+| What | 1.5.2 | 1.5.5 |
+|---|---|---|
+| Empty gap | `0x0808a0d0`-`0x080e0000` | `0x0808aa7c`-`0x080e0000` |
+| Playback, capture ring pointers | `0x240001d8`, `0x240001dc` | `0x240001dc`, `0x240001e0` |
+| Integrator, feedback value | `0x24009418`, `0x2400941c` | `0x24009508`, `0x2400950c` |
+| SET_INTERFACE pre-fill, capture and playback | `0x08065146`, `0x0806520c` | `0x08065a72`, `0x08065b38` |
+| Feedback window: target, integrator | `0x08065ce0`, `0x08065d16` | `0x08066654`, `0x0806668a` |
+| Capture IN handler | `0x08065410` | `0x08065d3c` |
+| Playback OUT handler | `0x080657b8` | `0x0806612c` |
+| USB Rcv (engine side) | `0x0804c6a4` | `0x0804c808` |
+| Configuration descriptor | `0x08089f90` | `0x0808a93c` |
+| M7 stack top | `0x2404b6b8` | `0x2404b7b0` |
+
+**The playback feedback loop is unchanged**, integrator and all: it is still never cleared, and still limited
+at 300. The patch's changes there are the same as on 1.5.2.
+
+**Capture is now steered.** The IN handler keeps a smoothed fill of the capture ring (`0x2400009c`, frames * 256,
+a 64th of the way to the fill at each packet, 192 frames at power-on) and a packet count (`0x2400951c`). Once in
+16 packets, above 200 frames it sends 49 frames, below 184 it sends 47. The playback trend no longer sets the
+packet's length. The ring still fills while the host hasn't started reading: from 380 frames it takes ~2.7 s to
+come down to 200 (the handler run in an emulator, `tests/test_patches.py`).
+
+The patch moves the two thresholds to 104 and 88 (`0x08065e20`, `0x08065e28`), so the ring is held at 96, and the
+smoothed fill's first value with them (`0x0808a92c`, its copy in flash). The backlog routine (`0x080dff10`) is
+called at `0x08065d74`, just before the handler reads the ring, in place of a load of `lr`, which it does itself.
+When it skips the backlog it also sets the smoothed fill to 96; otherwise the steering would act on the old fill.
+In the emulator the ring then stays between 68 and 125 frames, measured before each packet, with the two clocks up to 20 frames a
+second (417 ppm) apart. A packet needs 47 to 49.
+
+# The same in 1.5.2
 
 What the firmware does with USB audio, read from the official desktop 1.5.2 `BLUEBOX.BIN`
 (SHA-256 `38a7944c…22607126`, 1,102,620 bytes). Addresses are flash addresses: the file's first byte

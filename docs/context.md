@@ -1,5 +1,8 @@
 # 1010music bluebox desktop: USB firmware patch (context for a new project)
 
+> **Patch 1.2.0 moved to the official 1.5.5** (release 1.64, metrics 1.65, shows 1.5.5u). The firmware addresses
+> below are 1.5.2's; [firmware-notes.md](firmware-notes.md) has 1.5.5's, and what 1010music changed in the USB code.
+
 ## Goal
 Lower USB audio latency, and make it more reliable, for the 1010music bluebox desktop running official firmware
 1.5.2 when it is used with a TrimUI Brick: Linux 4.9.191, aarch64, muOS, with the bluebox on a USB 2 hub.
@@ -24,8 +27,8 @@ The firmware is patched in its binary: no source is available.
   its muxapps. PR #23 is Probe 0.7.2, with a fix for a crash in the newer driver (snd-usb-audio-bk).
 
 ## Rules
-- Never commit firmware BINs. Users start from the official `BLUEBOX.BIN`, desktop 1.5.2, SHA-256
-  38a7944c9eed15dac18e2dac89e7574c9112f60b20324d77a4c26ba522607126.
+- Never commit firmware BINs. Users start from the official `BLUEBOX.BIN`, desktop 1.5.5, SHA-256
+  62c1104b216768a54740270fd2fe762d2c249877c5583f18032556f495fd0357.
 - Each build gets its own bcdDevice (the device release). The metrics build is one higher.
 - Probe work is coordinated with the other session: one PR at a time, merge its branch before pushing.
 
@@ -53,8 +56,12 @@ The firmware is patched in its binary: no source is available.
 | 1.1.2 | 1.56 (1.57 metrics) | The integrator is cleared at each stream start and held while the ring has fewer than 32 frames. The official firmware never cleared it, so after a stall it was stuck at up to +146 Hz, even across reconnects. |
 | 1.1.3 | 1.58 (1.59) | Playback ring target 96→144 frames (3 ms): at 96, a single packet the host skipped played 1 ms of silence. The no-feedback slip window is now 112–176. |
 | 1.1.4 | 1.60 (1.61) | The integrator limit is ±300→±40 (±146→±19.5 Hz). At 64 frames, the low-latency driver holds less than the target, and the integrator ran to +166 Hz and starved the host. |
+| 1.1.5 | 1.62 (1.63) | Playback starts at the 144-frame target. |
+| 1.2.0 | 1.64 (1.65) | On the official 1.5.5: capture held at 96 frames by its new steering. |
 
 The latest builds:
+- 1.2.0 + metrics: release 1.65, sha256 248366ff59f138f2a7dc6e9bcde57797921a8939ef31291fcb949fc4b24c15a5
+- 1.2.0 plain: release 1.64, sha256 4e7758d81e90d87e983a69c82d2a2f8f2320fc5e2f71e9973726a0cafffd0704
 - 1.1.4 + metrics: release 1.61, sha256 172210ed4e54cd57b1e91931a1b87be9b67699601727f6086b0b8b1c749f426f
 - 1.1.4 plain: release 1.60, sha256 29fdd1d096133fafc19c6cf6e4ced507e05bb233005be5fd389bc9f2f34f3ba7
 
