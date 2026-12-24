@@ -1,9 +1,9 @@
 # Routing add-on: how it hooks the audio engine
 
 The routing add-on (`addons/routing.json`, built from `src/rt_m7.c` and `src/rt_m4.c` by
-`tools/routing_build.py`) goes on top of latency patch 1.2.0 (1.1.5 for 0.4.4-0.4.7, 1.1.4 before). Version 0.5.0 has **split cue** (the audio
-path, 0.1.0, and the screens to set it, 0.2.x) the **USB send bus** (0.3.0) and **USB In**, the USB return as a track's input (0.4.0). It reports `bcdDevice` 1.92 and
-shows **1.6SU**.
+`tools/routing_build.py`) goes on top of latency patch 1.2.0 (1.1.5 for 0.4.4-0.4.7, 1.1.4 before). Version 0.6.1 has **split cue** (the audio
+path, 0.1.0, and the screens to set it, 0.2.x) the **USB send bus** (0.3.0) and **USB In**, the USB return as a track's input (0.4.0), and the **USB MIDI** switch (0.6.0). It reports `bcdDevice` 1.96 and
+shows **BENBOXv1**.
 
 Addresses are flash addresses in the official desktop 1.5.5 `BLUEBOX.BIN` (the file's first byte is at
 `0x08040000`). Everything below was read from that file.
@@ -62,12 +62,12 @@ from the strip's own CUE records every block.
 | `0x0805214c` (final stage, phones right) | `bl 0x08055dc4` (copy) | `bl rt_phones_hook`: the copy, then in Mono rewrites both phones channels. The CUE B bus is used once: a block the mixer didn't refill gives silence, not a repeat |
 | `0x0804fb56` (channel strip, level for the screens) | `vldr s1, [r4, #0x30]` | `bl rt_level_hook`: when the MIXER page shows CUE B (mixer `+0xe6c` = `0x1d9`), the track's CUE B value; the page's faders are drawn from this level, so without it CUE B's faders didn't move |
 | `0x0806b3a0` (output node vtable, process) | `0x0804e3ad` | `rt_out`: notes the node's address (phones level, Phones Src), then the official process |
-| `0x08076be4` | `bcdDevice` 1.64 | 1.92 (0.2.0-0.4.7, on the official 1.5.2, were 1.70-1.91) |
-| `0x080dff00` | "1.5.5u" | "1.6SU" (0.2.3-0.3.0: "1.5.4r") |
+| `0x08076be4` | `bcdDevice` 1.64 | 1.96 (0.6.0 was 1.94, 0.5.0 1.92; 0.2.0-0.4.7, on the official 1.5.2, were 1.70-1.91) |
+| `0x080dff00` | "1.5.5u" | "BENBOXv1" (0.3.1-0.6.0: "1.6SU"; 0.2.3-0.3.0: "1.5.4r"). Room for 15 characters before the patch's code at `0x080dff10`; the font is 6 pixels a character and the labels are over 100 wide |
 
 The code is at `0x080d0000` (under 1 KB, room to `0x080d4000`), clear of the patch's routines
 (`0x080dfa00`–`0x080dffff`). Its state is at `0x2404c400`–`0x2404d000` (0.2.x-0.3.x: to `0x2404cc00`), above the metrics add-on's
-counters, RAM neither core refers to (a test checks). It initialises itself on first use (magic "4RT1").
+counters, RAM neither core refers to (a test checks). It initialises itself on first use (magic "4RT2", changed whenever the layout does: the RAM outlives a reset).
 
 ### The screens (M4)
 
@@ -145,6 +145,35 @@ Order per block: USB Rcv (`0x08041022`), then the graph (input node, mixer, ...)
 ends at `0x2404d000` (a test checks no firmware code refers to that RAM; the M7's interrupt stack starts at
 `0x24050000`, 12 KB above).
 
+## USB MIDI (0.6.0)
+
+**USB MIDI** (`0x1de`, a switch like MIDIStopRcv, key `usbmidi`, default ON) takes the bluebox's MIDI port off USB. It is in
+the bluebox's own settings (the set at `0x30017798 + 0x737c`, made by `0x0812104e`), not a project's. TOOLS lists that
+whole set but four ids (`0x0812245c`), and saves it to `settings.tml` each time it makes the list; at start-up `0x0812660c` sends
+every entry to the audio core with target `0x18`. So the setting needs a definition and a default, no more.
+
+USB MIDI is the last function in the configuration descriptor (RAM `0x240000ac`): 191 bytes and 3 interfaces come
+before its interface association, 291 and 5 with it. OFF serves the first 191, opens no MIDI endpoint and sends nothing.
+The computer only reads descriptors when it connects, so a change restarts USB, with the firmware's own reconnect code
+(`0x08065548`, new in 1.5.5, entered at `0x0806563a`): 50 ms off the bus, 10 ms more, then a new start.
+
+That holds the engine up, so it waits until:
+
+- the transport is stopped, as the firmware's own reconnect does;
+- no setting has come from the screens for 500 ms, and no project is loading (event `0x7b` on `0x18` starts a load, USB Rcv
+  `0x204` on `0x0c` is its last setting; 10 s at most). The queue between the cores (`0x08108b08`) holds 256 events and
+  overwrites the oldest, so a restart during a load would lose settings.
+
+With OFF saved, the bluebox still starts with its MIDI port on USB, and drops it once the project has loaded.
+
+| Where | Stock | Now |
+|---|---|---|
+| `0x080410d4` (engine loop, about every other block) | `bl 0x08065548` | `bl rt_usb_service`: a due restart, else the firmware's check |
+| `0x08076bc8` (audio class table, three descriptor getters) | `0x080657c0` | `rt_config_desc` |
+| `0x080658ee` (audio class Init) | `bl 0x08066f40` | `bl rt_midi_init`: no MIDI endpoints when OFF |
+| `0x08067084` (send a MIDI message to USB) | `push {r4, lr}; sub sp, #0x10` | `b.w rt_midi_tx`: when OFF returns 1, as with no computer |
+| `0x081210aa` (the own settings' last default) | `bl 0x081208a2` (`0x204`) | `bl rt_global_defaults`: then USB MIDI ON |
+
 ## Tests
 
 `tests/test_routing.py` runs the add-on with the real firmware around it in an emulator. Audio core: the
@@ -156,6 +185,9 @@ MAIN's rows, the MIXER page's CUE / CUE B and OUT3 / USB selection, labels, ligh
 TRACK page's CUE and OUT3 knobs, USB In through the whole USB Rcv routine, and the USB bus (post and pre fader, the copy to USB, stock choices untouched), with the page's
 drawing routines replaced by recorders. The firmware's DSP routines use the M7's double-precision FPU, which unicorn's M-profile models
 can't run, so the tests run them on an A-profile core in Thumb state.
+
+For USB MIDI the tests run the firmware's reconnect code, class table, class Init and MIDI send with the device library and
+the USB core's registers stubbed, and the screens' setter, list and defaults.
 
 ## Not done yet
 

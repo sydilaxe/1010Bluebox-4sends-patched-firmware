@@ -50,10 +50,13 @@ S_USB = S_USBB + 0x18
 S_UL = S_USB + 0x18 * 12
 S_UR = S_UL + 4 * 64
 S_FB_HOLD = S_UR + 4 * 64 + 9 * 4 + 0x14 + 4 + 2 * 4 * 64
+S_MIDI_WANT, S_MIDI_OFF = S_FB_HOLD + 4, S_FB_HOLD + 8
+MIDI_OFF = 0x46464F4D
 INTEG, PB_RING, PB_SILENT = 0x24009508, 0x240001DC, 0x24009588
 RET = 0x08000100
 ID_CUEB, ID_CUE_MODE, T_GLOBAL = 0x1D9, 0x1DA, 0x18
 ID_USB, ID_USB_TYPE, ID_USB_IN = 0x1DB, 0x1DC, 0x1DD
+ID_USB_MIDI = 0x1DE
 N = 32
 
 # where the test builds the engine's objects
@@ -97,7 +100,7 @@ class Table(unittest.TestCase):
 
     def test_new_ids_are_in_the_settings_table(self):
         # the M4 keeps definitions in a table indexed by id, up to 0x20b (0x0813533c)
-        self.assertLessEqual(max(ID_CUEB, ID_CUE_MODE), 0x20B)
+        self.assertLessEqual(max(ID_CUEB, ID_CUE_MODE, ID_USB_MIDI), 0x20B)
 
 
 class Emu:
@@ -224,7 +227,7 @@ class SplitCue(unittest.TestCase):
         e.event(MIX_NODE, 1, ID_CUEB, 1000)
         e.event(MIX_NODE, 2, ID_CUEB, 1000)                  # no input: never mixed
         self.block()
-        self.assertEqual(e.r32(STATE + S_MAGIC), 0x31545234)
+        self.assertEqual(e.r32(STATE + S_MAGIC), 0x32545234)
         self.assertEqual(e.r32(STATE + S_MODE), 1, "CUE Mode Mono")
         pre0, post0 = STATE + S_PRE, STATE + S_POST
         g0, g1 = self.level(post0), self.level(post0 + 0x18)
@@ -651,6 +654,209 @@ class SplitCue(unittest.TestCase):
 # the M4's own objects, where the firmware has them (RAM at 0x30000000)
 DEFS_PTR = 0x3001EEF8       # -> the settings definitions table, 0x1c bytes per id
 SETTINGS = 0x30017798       # settings: track sets at +0xc08 + track * 0x30, MAIN's at +0xe78
+@unittest.skipUnless(FIRMWARE, "set BLUEBOX_BIN to the official desktop 1.5.5 BLUEBOX.BIN")
+class UsbMidi(unittest.TestCase):
+    """USB MIDI OFF: the bluebox's MIDI port off USB, through the firmware's own USB class and reconnect
+    code. The device library and the HAL are recorders; the USB core's registers are a stub."""
+    TICK, IDLE, PLAYING = 0x240091F8, 1, 0
+    LIB = {"stop": 0x080648BC, "deinit": 0x08064848, "init": 0x08064820, "class": 0x0806487C, "start": 0x080648B8,
+           "delay": 0x0805E1B8, "watchdog": 0x08063AA0, "irq_off": 0x0805E2B0, "irq_on": 0x0805E294,
+           "open": 0x08066DC8, "receive": 0x08066E94, "send": 0x08066E7C}
+
+    @classmethod
+    def setUpClass(cls):
+        with open(FIRMWARE, "rb") as f:
+            cls.image = pb.build(f.read(), M, ADDONS, "patched", "routing")
+
+    def setUp(self):
+        e = self.e = Emu(self, self.image)
+        self.calls = []
+        for name, at in self.LIB.items():
+            e.uc.hook_add(unicorn.UC_HOOK_CODE, self.recorder(name), begin=at, end=at)
+        self.usb_regs = {}
+
+        def read(uc, off, size, data):
+            return 0x80000000 if off == 0x10 else self.usb_regs.get(off, 0)
+
+        def write(uc, off, size, v, data):
+            if off == 0x804:
+                self.calls.append(("off the bus" if v & 2 else "on the bus",))
+            self.usb_regs[off] = v
+        e.uc.mmio_map(0x40040000, 0x1000, read, None, write, None)
+        e.uc.mem_map(0x58024000, 0x1000)                        # the power block: no USB supply seen
+        e.uc.mem_write(0x24000000, self.image[0x0808A890 - BASE:0x0808AA7C - BASE])   # the audio core's .data
+        e.w32(0x24009224, 1)                                    # USB runs, as audio (and MIDI)
+        e.w32(0x2400921C, 1)
+        e.w32(0x24009200, 1)
+        for p, ring in ((0x240001DC, 0x24070000), (0x240001E0, 0x24070040)):
+            e.w32(p, ring)
+        self.now = 0
+        self.ms(1000)
+
+    def recorder(self, name):
+        def hook(uc, at, size, data):
+            e = self.e
+            self.calls.append((name, e.reg("r1")) if name in ("open", "receive", "send") else (name,))
+            e.reg("r0", 0)
+            e.reg("pc", e.reg("lr"))
+        return hook
+
+    def ms(self, n):
+        self.now += n
+        self.e.w32(self.TICK, self.now)
+
+    def route(self, kind, target, pid, value):
+        ev = 0x24071000
+        self.e.uc.mem_write(ev, struct.pack("<B7xIHHiI", kind, target, pid, 0, value, 0))
+        self.e.call(SYM["rt_route"], ev)
+
+    def service(self, idle=1):
+        """The engine loop's call; returns what it did to USB, in order, without waits."""
+        e = self.e
+        self.calls.clear()
+        saved = {r: 0x1000 + k for k, r in enumerate(("r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11"))}
+        for r, v in saved.items():
+            e.reg(r, v)
+        sp = e.reg("sp")
+        e.reg("r0", idle)
+        e.reg("lr", 0x080410D9)
+        e.run(0x080410D4, 0x080410D8, count=5000000)
+        self.assertEqual({r: e.reg(r) for r in saved}, saved)
+        self.assertEqual(e.reg("sp"), sp)
+        return [c[0] for c in self.calls if c[0] not in ("delay", "watchdog", "irq_off", "irq_on")]
+
+    RESTART = ["stop", "deinit", "off the bus", "on the bus", "init", "class", "start"]
+
+    def descriptor(self, slot=0):
+        """As the device library reads it: through the class's table. Returns its interfaces and endpoints."""
+        e = self.e
+        fn = struct.unpack_from("<I", self.image, 0x08076BC8 + 4 * slot - BASE)[0]
+        e.call(fn & ~1, 0x24072000)
+        n = struct.unpack("<H", e.uc.mem_read(0x24072000, 2))[0]
+        d = bytes(e.uc.mem_read(e.reg("r0"), n))
+        self.assertEqual(struct.unpack_from("<H", d, 2)[0], n, "wTotalLength")
+        ifs, eps, j = [], [], 0
+        while j < n:
+            if d[j + 1] == 4 and d[j + 2] not in ifs:
+                ifs.append(d[j + 2])
+            if d[j + 1] == 5:
+                eps.append(d[j + 2])
+            j += d[j]
+        self.assertEqual(j, n, "whole descriptors")
+        self.assertEqual(d[4], len(ifs), "bNumInterfaces")
+        return n, ifs, eps
+
+    WHOLE = (291, [0, 1, 2, 3, 4], [0x01, 0x81, 0x82, 0x03, 0x83])
+    AUDIO = (191, [0, 1, 2], [0x01, 0x81, 0x82])
+
+    def set_midi(self, on):
+        self.route(0x39, T_GLOBAL, ID_USB_MIDI, on)
+
+    def test_on_until_told_otherwise(self):
+        for slot in range(3):
+            self.assertEqual(self.descriptor(slot), self.WHOLE)
+        self.assertEqual(self.service(), [])
+        self.set_midi(1)
+        self.ms(60000)
+        self.assertEqual(self.service(), [], "ON when it is on: USB is left alone")
+        self.assertEqual(self.descriptor(), self.WHOLE)
+
+    def test_off_and_on_again(self):
+        self.set_midi(0)
+        self.ms(100)
+        self.assertEqual(self.service(), [], "not at once")
+        self.assertEqual(self.descriptor(), self.WHOLE, "nothing changes before the restart")
+        self.ms(400)
+        self.assertEqual(self.service(), self.RESTART)
+        self.assertEqual(self.calls.count(("delay",)), 6, "50 ms off the bus, then 10")
+        self.assertGreaterEqual(self.calls.count(("watchdog",)), 6)
+        for slot in range(3):
+            self.assertEqual(self.descriptor(slot), self.AUDIO)
+        self.ms(1000)
+        self.assertEqual(self.service(), [], "once")
+        self.set_midi(1)
+        self.ms(500)
+        self.assertEqual(self.service(), self.RESTART)
+        self.assertEqual(self.descriptor(), self.WHOLE)
+
+    def test_waits_for_the_transport_to_stop(self):
+        self.set_midi(0)
+        self.ms(5000)
+        self.assertEqual(self.service(self.PLAYING), [])
+        self.assertEqual(self.service(self.IDLE), self.RESTART)
+
+    def test_turned_back_before_the_restart(self):
+        self.set_midi(0)
+        self.ms(200)
+        self.set_midi(1)
+        self.ms(5000)
+        self.assertEqual(self.service(), [])
+
+    def test_power_on_with_off_saved_waits_for_the_project(self):
+        self.set_midi(0)                                        # settings.tml read (0x0812660c)
+        self.route(0x39, 0x0C, 0x204, 0)
+        self.route(0x7B, T_GLOBAL, 0, 0)                        # the project's load starts (0x08126248)
+        self.ms(3000)
+        self.assertEqual(self.service(), [], "loading: the engine isn't held up")
+        self.route(0x39, 3, 0x15D, 500)                         # its settings arrive, USB Rcv last
+        self.route(0x39, 0x0C, 0x204, 0)
+        self.assertEqual(self.service(), [])
+        self.ms(500)
+        self.assertEqual(self.service(), self.RESTART)
+
+    def test_a_load_that_never_ends(self):
+        self.set_midi(0)
+        self.route(0x7B, T_GLOBAL, 0, 0)
+        self.ms(9999)
+        self.assertEqual(self.service(), [])
+        self.ms(1)
+        self.assertEqual(self.service(), self.RESTART)
+
+    def class_init(self):
+        """The audio class's Init (0x08065894), from its call of MIDI's: what it opens, and the busy flag."""
+        e = self.e
+        self.calls.clear()
+        e.w32(0x24009220, 0)
+        e.reg("r0", 0x24009228)
+        e.run(0x080658EE, 0x080658F2)
+        self.assertEqual(e.r32(0x24009220), 1, "USB marked configured")
+        return [c for c in self.calls if c[0] in ("open", "receive", "send")]
+
+    def test_class_init_opens_midi_only_when_on(self):
+        self.assertEqual(self.class_init(), [("open", 0x83), ("open", 3), ("receive", 3), ("send", 0x83)])
+        self.e.w32(STATE + S_MIDI_OFF, MIDI_OFF)
+        self.assertEqual(self.class_init(), [])
+
+    def transmit(self):
+        e = self.e
+        self.calls.clear()
+        e.uc.mem_write(0x24071000, bytes((0, 0x90, 60, 100)))
+        sp = e.reg("sp")
+        e.reg("r4", 0x4444)
+        e.call(0x08067084, 0x24071000)
+        self.assertEqual((e.reg("sp"), e.reg("r4")), (sp, 0x4444))
+        return e.reg("r0"), [c for c in self.calls if c[0] == "send"]
+
+    def test_midi_out(self):
+        e = self.e
+        self.class_init()
+        e.w32(0x24000090, 0x24009228)                            # the device, configured
+        e.uc.mem_write(0x24009228 + 0x29C, b"\3")
+        e.w32(0x24009CF0, 0)
+        self.assertEqual(self.transmit(), (0, [("send", 0x83)]))
+        e.w32(0x24009CF0, 0)
+        e.w32(STATE + S_MIDI_OFF, MIDI_OFF)
+        self.assertEqual(self.transmit(), (1, []))
+
+    def test_firmware_reconnect_check_still_runs(self):
+        seen = []
+        self.e.uc.hook_add(unicorn.UC_HOOK_CODE, lambda uc, a, s, d: seen.append(self.e.reg("r0")),
+                           begin=0x08065548, end=0x08065548)
+        self.service(1)
+        self.service(0)
+        self.assertEqual(seen, [1, 0])
+
+
 PAGE = 0x24040000           # a MIXER page object (the test's)
 TABLE = 0x24060000          # the definitions table (the test's)
 
@@ -744,6 +950,55 @@ class Screens(unittest.TestCase):
         self.assertEqual(self.cstr(e.reg("r0")), "aux1bsend")
         e.call(0x08136808, ID_USB)
         self.assertEqual(self.cstr(e.reg("r0")), "usbsend")
+
+        # USB MIDI: a switch like MIDIStopRcv
+        i, kind, lab, names, count, lo, hi, k = rec(ID_USB_MIDI)
+        self.assertEqual((i, kind, lo, hi, self.cstr(lab), self.cstr(k)), (ID_USB_MIDI, 4, 0, 1, "USB MIDI:", "usbmidi"))
+        e.call(0x08136808, ID_USB_MIDI)
+        self.assertEqual(self.cstr(e.reg("r0")), "usbmidi")
+
+    GLOBALS = SETTINGS + 0x737C                                  # the bluebox's own settings
+
+    def global_defaults(self):
+        """The bluebox's own settings, made by the firmware's routine (0x0812104e)."""
+        e = self.e
+        entries = 0x30030000
+        e.uc.mem_write(self.GLOBALS, struct.pack("<IIBxHH", 0, entries, 0, 0, 0x44) + b"\0" * 2)
+        e.uc.mem_write(entries, b"\0" * 0x44 * 8)
+        e.uc.hook_add(unicorn.UC_HOOK_CODE, self.recorder("string"), begin=0x081055BE, end=0x081055BE)
+        e.call(0x0812104E, self.GLOBALS)
+        n = struct.unpack("<H", e.uc.mem_read(self.GLOBALS + 0xA, 2))[0]
+        return [struct.unpack("<Hxxi", e.uc.mem_read(entries + 8 * k, 8)) for k in range(n)]
+
+    def test_usb_midi_on_tools(self):
+        e = self.e
+        got = self.global_defaults()
+        self.assertEqual(got[-2:], [(0x204, 0), (ID_USB_MIDI, 1)], "on by default")
+        sent, saved = [], []
+
+        def post(uc, at, size, data):
+            sent.append((e.reg("r1"), e.reg("r2"), e.reg("r3")))
+            e.reg("pc", e.reg("lr"))
+
+        def save(uc, at, size, data):
+            saved.append((self.cstr(e.reg("r1")), e.reg("r2")))
+            e.reg("pc", e.reg("lr"))
+        e.uc.hook_add(unicorn.UC_HOOK_CODE, post, begin=0x08108B08, end=0x08108B08)
+        e.uc.hook_add(unicorn.UC_HOOK_CODE, save, begin=0x0811EF34, end=0x0811EF34)
+        e.uc.hook_add(unicorn.UC_HOOK_CODE, self.recorder("tell pages"), begin=0x0813CA54, end=0x0813CA54)
+        ch, lst = 0x24060000, 0x24061000
+        e.uc.mem_write(ch, struct.pack("<H", T_GLOBAL))
+        # turned off on TOOLS: the firmware's setter (0x08125264) sends it to the audio core and keeps it
+        e.call(0x08125264, SETTINGS, ch, ID_USB_MIDI, 0)
+        self.assertEqual(sent, [(T_GLOBAL, ID_USB_MIDI, 0)])
+        self.assertIn("tell pages", [c[0] for c in self.calls])
+        # TOOLS then makes its list again (0x081222f4), which also saves settings.tml
+        e.call(0x081222F4, SETTINGS, ch, lst)
+        n = e.r32(lst)
+        rows = [(struct.unpack("<H", e.uc.mem_read(lst + 4 + 12 * k, 2))[0], e.r32(lst + 12 + 12 * k)) for k in range(n)]
+        self.assertEqual([r[0] for r in rows], [0x80, 0x81, 0x117, ID_USB_MIDI])
+        self.assertEqual(rows[-1][1], 0)
+        self.assertEqual(saved, [("settings.tml", self.GLOBALS)])
 
     def defaults(self, kind, at):
         """A settings set made by the firmware's own defaults routine (0x081208cc)."""
@@ -1102,12 +1357,12 @@ class RealFirmware(unittest.TestCase):
                          pb.build(self.data, M, ADDONS, "patched", "metrics"))
 
     def test_bcd_device_and_version(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x08076BE4 - BASE)[0], 0x0192)
-        self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF06 - BASE], b"1.6SU\0")
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x08076BE4 - BASE)[0], 0x0196)
+        self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF09 - BASE], b"BENBOXv1\0")
 
     def test_hooks_replace_what_the_official_file_holds(self):
         hooks = [p for p in RT["patches"] if "asm_old" in p or p["group"] == "Split cue screens"]
-        self.assertEqual(len(hooks), 35)
+        self.assertEqual(len(hooks), 39)
         patched = pb.build(self.data, M, ADDONS, "patched")
         for p in hooks:
             a = int(p["address"], 16) - BASE
