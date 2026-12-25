@@ -49,7 +49,7 @@ S_USB_PRE_AT = S_USBB + 0x14
 S_USB = S_USBB + 0x18
 S_UL = S_USB + 0x18 * 12
 S_UR = S_UL + 4 * 64
-S_FB_HOLD = S_UR + 4 * 64 + 9 * 4 + 0x14 + 4 + 2 * 4 * 64
+S_FB_HOLD = S_UR + 4 * 64 + 8 * 4 + 0x14 + 4 + 2 * 4 * 64
 S_MIDI_WANT, S_MIDI_OFF = S_FB_HOLD + 4, S_FB_HOLD + 8
 S_OWED = S_FB_HOLD + 4 * 6                     # after the USB MIDI words
 S_CLK = S_OWED + 4 * 5
@@ -166,10 +166,11 @@ class Emu:
         self.uc.mem_write(at, struct.pack("<IIIIBBH", 64, N, left, right, silent, stereo, 0))
 
     def event(self, node, target, pid, value):
-        q = queue_addr(node)
-        n = self.r32(q + 0x600)
-        self.uc.mem_write(q + n * 24, struct.pack("<B7xIHHiI", 0x39, target, pid, 0, value, 0))
-        self.w32(q + 0x600, n + 1)
+        """A setting from the screens core, as the engine's loop takes it: rt_route, then a node's queue."""
+        ev = 0x24007F00
+        self.uc.mem_write(ev, struct.pack("<B7xIHHiI", 0x39, target, pid, 0, value, 0))
+        self.call(SYM["rt_route"], ev)
+        self.call(0x0804E378, queue_addr(node), ev)
 
     def clear_events(self):
         for node in (MIX_NODE, T_GLOBAL):
@@ -595,19 +596,96 @@ class SplitCue(unittest.TestCase):
         self.input_block()
         self.assertEqual(self.usb_rcv(ramp(N), ramp(N)), (0, 0, 0, False))
 
-    def test_usb_in_from_the_router_when_the_queue_is_full(self):
-        """A project load sends more than a queue's 64 events: USB In must not depend on the queue."""
+    def test_settings_do_not_depend_on_the_queue(self):
+        """A project load sends more than a queue's 64 events: the last value sent counts, also when the
+        queue holds an older one and dropped it."""
         e = self.e
         self.in_node()
-        for k in range(64):                                    # the mixer's queue full of other events
-            e.event(MIX_NODE, MIX_NODE, 0x15D, k)
-        # USB In 2 comes 65th: the firmware's queue (0x0804e378) drops it, so only the router sees it
-        ev = e.buffer()
-        e.uc.mem_write(ev, struct.pack("<B7xIHHiI", 0x39, MIX_NODE, ID_USB_IN, 0, 2, 0))
-        e.call(SYM["rt_route"], ev)                            # the router saw it
-        self.block()
+        e.event(MIX_NODE, MIX_NODE, ID_CUE_MODE, 0)
+        for k in range(63):
+            e.event(MIX_NODE, MIX_NODE, 0x150, k)
+        e.event(MIX_NODE, MIX_NODE, ID_CUE_MODE, 1)
+        e.event(MIX_NODE, MIX_NODE, ID_USB_IN, 2)
+        self.assertEqual(e.r32(queue_addr(MIX_NODE) + 0x600), 64, "the last two were dropped")
         self.input_block()
+        self.assertEqual(e.r32(STATE + S_MODE), 1)
         self.assertEqual(self.usb_rcv(ramp(N), ramp(N))[:3], (1, 3, 0))
+
+    def engine_block(self):
+        """A block: the input node, then the mixer's own reading of its events (0x0804fd5c), then rt_mix."""
+        e = self.e
+        e.w32(self.INNODE + 0x18, MIX_NODE)
+        e.call(SYM["rt_in"], self.INNODE, CTX)
+        sp = e.reg("sp")
+        e.reg("r0", MIXER)
+        e.reg("r1", CTX)
+        e.run(0x0804FD5C, 0x0804FEA0)
+        e.reg("sp", sp)
+        self.block()
+
+    def source(self, track, value):
+        self.e.event(MIX_NODE, track, 0x112, value)
+
+    def kinds(self, track):
+        """(port, kind) of a track's input record, and its mixer strip's kind."""
+        e, rec = self.e, self.INNODE + 0x20 + track * 0x20
+        return e.r32(rec), e.uc.mem_read(rec + 4, 1)[0], e.uc.mem_read(MIXER + 0x26 + track * 0x130, 1)[0]
+
+    # Source (0x112) -> what kinds() reads for it: None, In1, In1 L, In1 R, In2, In3 L
+    SOURCES = {0: (0, 0, 0), 1: (0, 3, 3), 2: (0, 1, 1), 3: (0, 2, 1), 4: (1, 3, 3), 8: (2, 1, 1)}
+
+    def test_a_track_gets_the_source_set_while_usb_in_had_it(self):
+        """The Source may change under USB In, by hand or by loading a project, before, with or after USB In."""
+        e = self.e
+        for first in self.SOURCES:
+            for then, want in self.SOURCES.items():
+                for order in ("source, off", "source|off", "off, source", "off|source", "source||off"):
+                    self.in_node()
+                    self.source(2, first)
+                    self.engine_block()
+                    self.assertEqual(self.kinds(2), self.SOURCES[first])
+                    e.event(MIX_NODE, MIX_NODE, ID_USB_IN, 3)
+                    self.engine_block()
+                    self.assertEqual(self.kinds(2), (6, 3, 3))
+                    for step in order.replace(", ", ",").replace("|", ",|,").split(","):   # "|": a block goes by
+                        if step == "source":
+                            self.source(2, then)
+                        elif step == "off":
+                            e.event(MIX_NODE, MIX_NODE, ID_USB_IN, 0)
+                        else:
+                            self.engine_block()
+                    self.engine_block()
+                    self.engine_block()
+                    self.assertEqual(self.kinds(2), want, (first, then, order))
+
+    def test_usb_in_moves_to_another_track(self):
+        e = self.e
+        self.in_node()
+        self.source(0, 2)
+        self.source(1, 4)
+        e.event(MIX_NODE, MIX_NODE, ID_USB_IN, 1)
+        self.engine_block()
+        self.engine_block()
+        self.assertEqual(self.kinds(0), (6, 3, 3))
+        e.event(MIX_NODE, MIX_NODE, ID_USB_IN, 2)
+        self.engine_block()
+        self.assertEqual((self.kinds(0), self.kinds(1)), (self.SOURCES[2], (6, 3, 3)))
+
+    def test_fewer_tracks_than_usb_in(self):
+        """Chan Count goes below the USB In track: USB Rcv is as stock again, not sent where nobody listens."""
+        e = self.e
+        self.in_node()
+        e.event(MIX_NODE, MIX_NODE, ID_USB_IN, 3)
+        self.engine_block()
+        self.assertEqual(self.usb_rcv(ramp(N), ramp(N))[:3], (1, 3, 0))
+        e.event(MIX_NODE, MIX_NODE, 0x113, 2)
+        self.engine_block()
+        self.engine_block()
+        self.assertEqual(self.usb_rcv(ramp(N), ramp(N)), (0, 0, 0, False))
+        e.event(MIX_NODE, MIX_NODE, 0x113, 3)
+        self.engine_block()
+        self.engine_block()
+        self.assertEqual(self.kinds(2), (6, 3, 3), "and back")
 
     def test_route_hook_goes_on_to_the_router(self):
         p = [p for p in RT["patches"] if p["address"] == "0x0804c4e0"][0]
@@ -994,6 +1072,19 @@ class UsbMidi(unittest.TestCase):
             self.set_midi(1 - saved)
             self.assertEqual(self.service(), ["on the bus"])
             self.assertEqual(self.descriptor(), other)
+
+    def test_nothing_is_left_from_before_a_restart(self):
+        """The state's RAM outlives a restart, but the engine's nodes are new: what we held of them is void."""
+        e = self.e
+        self.route(0x39, 0x0C, ID_USB_IN, 3)
+        self.route(0x39, 0x0C, ID_CUE_MODE, 1)
+        self.set_midi(0)
+        for a in range(STATE + S_UR + 4 * 64, STATE + S_UR + 4 * 64 + 6 * 4, 4):    # USB In's records
+            e.w32(a, 3)
+        self.power_on()
+        self.assertEqual(e.r32(STATE + S_MAGIC), RT_MAGIC)
+        self.assertEqual(e.r32(STATE + S_MODE), 0)
+        self.assertEqual(bytes(e.uc.mem_read(STATE + S_UR + 4 * 64, 6 * 4)), b"\0" * 24)
 
     def test_without_settings_usb_still_comes_up(self):
         self.power_on()
@@ -1558,7 +1649,7 @@ class RealFirmware(unittest.TestCase):
         self.assertIn("desktop %s (" % RT["shows"], pb.describe_full(found, M, ADDONS))
 
     def test_bcd_device_and_version(self):
-        self.assertEqual(struct.unpack_from("<H", self.out, 0x08076BE4 - BASE)[0], 0x0202)
+        self.assertEqual(struct.unpack_from("<H", self.out, 0x08076BE4 - BASE)[0], 0x0204)
         self.assertEqual(self.out[0x080DFF00 - BASE:0x080DFF09 - BASE], b"BENBOXv1\0")
 
     def test_hooks_replace_what_the_official_file_holds(self):

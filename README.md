@@ -11,12 +11,12 @@ latency patch from [1010Bluebox-patching-dev](https://github.com/sydilaxe/1010Bl
 - **USB In:** one track, picked on MAIN, takes the USB return as its input, so no analog input is taken over.
 - **USB MIDI on/off:** the bluebox can leave its MIDI port out of what the computer sees.
 
-They are in the **routing** add-on (`addons/routing.json`, 0.6.4, on patch 1.2.0). The bluebox
-shows **BENBOXv1** and reports release 2.02. Build it from the official 1.5.5 file:
+They are in the **routing** add-on (`addons/routing.json`, 0.6.5, on patch 1.2.0). The bluebox
+shows **BENBOXv1** and reports release 2.04. Build it from the official 1.5.5 file:
 
     python3 patch_bluebox.py BLUEBOX.BIN --addon routing --output routing/BLUEBOX.BIN
 
-With the metrics add-on too, for BrickIO Probe (release 2.03): `--addon routing-metrics`. The browser patcher only does the
+With the metrics add-on too, for BrickIO Probe (release 2.05): `--addon routing-metrics`. The browser patcher only does the
 latency patch. For the official 1.5.2, use routing 0.4.7 (commit `e288eec`).
 
 ## Using it
@@ -37,7 +37,7 @@ It also changes the USB clock handling, so that a pause or a clock error on eith
 ready to play (0.4.6 and 0.6.2).
 
 **Tried on a bluebox:** 0.6.4 ran 5.8 and 9.4 minutes with a TrimUI Brick at 96 frames without a dropout. CUE2, USB In and its
-stereo meter work. **Not yet checked there:** recording the USB In track to the SD card on this build, and USB MIDI off.
+stereo meter work. **Not yet checked there:** 0.6.5, recording the USB In track to the SD card on 1.5.5, and USB MIDI off.
 
 How it hooks the firmware, and what each version changed: [docs/routing.md](docs/routing.md). The rest of this README is the
 latency patch's, as it was when copied.

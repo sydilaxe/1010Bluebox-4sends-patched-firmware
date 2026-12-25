@@ -23,7 +23,7 @@
 #include <stdint.h>
 
 #define RT_STATE 0x2404C400u
-#define RT_MAGIC 0x32545237u          /* "7RT2": bump when the state's layout changes (RAM outlives a reset) */
+#define RT_MAGIC 0x32545237u          /* "7RT2": the state is set up (rt_usb_start starts it afresh at power-on) */
 #define ID_CUEB 0x1d9u                /* per track, targets 0-11, the same units as CUE (0x15d) */
 #define ID_USB 0x1dbu                 /* per track, targets 0-11: the USB bus send, the same units */
 #define ID_USB_TYPE 0x1dcu            /* MAIN (target 0x0c) or global: 0 Pre Fader, 1 Post Fader */
@@ -67,7 +67,7 @@ struct rt_state {
     uint32_t usb_track;           /* USB In: 0 OFF, else track + 1 */
     uint8_t *in_node;             /* the input node */
     uint32_t in_forced, in_port, in_kind;     /* track + 1 whose input record is ours; its own */
-    uint32_t mix_forced, mix_kind;            /* track + 1 whose mixer strip source is ours; its own */
+    uint32_t mix_forced;          /* track + 1 whose mixer strip source is ours */
     uint32_t rcv_on;              /* this block, USB playback goes to usbin */
     uint32_t in_fresh;            /* usbin holds this block's USB playback */
     struct bus usbin;
@@ -95,8 +95,6 @@ _Static_assert(sizeof(struct rt_state) <= 0xc00, "state fits its RAM");
 
 #define FW(type, addr) ((type)((addr) | 1u))
 #define bus_at      FW(struct bus *(*)(void *, unsigned), 0x080534f4u)
-#define queue_of    FW(void *(*)(void *, unsigned), 0x080534acu)
-#define queue_next  FW(int (*)(void *, unsigned, struct event *), 0x0804e348u)
 #define send_add    FW(void (*)(struct send *, struct bus *, struct bus *), 0x0805236cu)
 #define send_set    FW(void (*)(struct send *, float), 0x080522f0u)
 #define send_curve  FW(float (*)(float), 0x08056998u)
@@ -218,29 +216,18 @@ static void fb_watch(struct rt_state *s)
 void rt_mix(uint8_t *mixer, void *ctx)
 {
     struct rt_state *s = state();
-    struct event e;
-    void *q = queue_of(ctx, *(uint32_t *)(mixer + 0x18));
-    for (unsigned i = 0; queue_next(q, i, &e); i++)
-        rt_event(s, &e);
-    q = queue_of(ctx, T_GLOBAL);
-    for (unsigned i = 0; queue_next(q, i, &e); i++)
-        rt_event(s, &e);
-
     s->in_fresh = 0;                  /* this block's USB return is used up (rt_rcv_port runs first) */
     fb_watch(s);
-    /* USB In: the chosen track's strip takes a stereo source, whatever its own Source says */
-    if (s->mix_forced && s->mix_forced != s->usb_track) {
-        mixer[MIX_STRIP0 + (s->mix_forced - 1) * STRIP_SIZE + 6] = (uint8_t)s->mix_kind;
-        s->mix_forced = 0;
+    /* USB In: the strip of the track whose input record is ours (rt_in, earlier this block) takes a stereo
+     * source, whatever its own Source says. Let go, it takes its record's kind again, which has followed its
+     * Source meanwhile; a strip only knows none, mono and stereo. */
+    if (s->mix_forced && s->mix_forced != s->in_forced) {
+        uint8_t kind = s->in_node[IN_REC0 + (s->mix_forced - 1) * IN_REC_SIZE + 4];
+        mixer[MIX_STRIP0 + (s->mix_forced - 1) * STRIP_SIZE + 6] = kind == SRC_STEREO ? SRC_STEREO : kind != 0;
     }
-    if (s->usb_track && (int)s->usb_track <= *(int *)(mixer + MIX_STRIPS)) {
-        uint8_t *kind = mixer + MIX_STRIP0 + (s->usb_track - 1) * STRIP_SIZE + 6;
-        if (s->mix_forced != s->usb_track) {
-            s->mix_kind = *kind;
-            s->mix_forced = s->usb_track;
-        }
-        *kind = SRC_STEREO;
-    }
+    if (s->in_forced)
+        mixer[MIX_STRIP0 + (s->in_forced - 1) * STRIP_SIZE + 6] = SRC_STEREO;
+    s->mix_forced = s->in_forced;
 
     unsigned n = bus_frames(bus_at(ctx, PORT_PHONES));
     if (n > MAXF)
@@ -319,19 +306,21 @@ unsigned rt_in(uint8_t *node, void *ctx)
 {
     struct rt_state *s = state();
     s->in_node = node;
-    int count = *(int *)(node + IN_COUNT);
-    if (s->in_forced && s->in_forced != s->usb_track) {
+    uint32_t want = (int)s->usb_track <= *(int *)(node + IN_COUNT) ? s->usb_track : 0;
+    if (s->in_forced && s->in_forced != want) {
         uint8_t *r = node + IN_REC0 + (s->in_forced - 1) * IN_REC_SIZE;
-        *(uint32_t *)r = s->in_port;
-        r[4] = (uint8_t)s->in_kind;
+        if (*(uint32_t *)r == USB_PORT) {       /* else its Source has just been set: already its own */
+            *(uint32_t *)r = s->in_port;
+            r[4] = (uint8_t)s->in_kind;
+        }
         s->in_forced = 0;
     }
-    if (s->usb_track && (int)s->usb_track <= count) {
-        uint8_t *r = node + IN_REC0 + (s->usb_track - 1) * IN_REC_SIZE;
-        if (s->in_forced != s->usb_track || *(uint32_t *)r != USB_PORT || r[4] != SRC_STEREO) {
+    if (want) {
+        uint8_t *r = node + IN_REC0 + (want - 1) * IN_REC_SIZE;
+        if (s->in_forced != want || *(uint32_t *)r != USB_PORT) {
             s->in_port = *(uint32_t *)r;        /* its own (again, if its Source changed meanwhile) */
             s->in_kind = r[4];
-            s->in_forced = s->usb_track;
+            s->in_forced = want;
         }
         *(uint32_t *)r = USB_PORT;
         r[4] = SRC_STEREO;
@@ -448,8 +437,8 @@ void rt_phones(const float *src, unsigned n, float *dst, float *const *out)
 }
 
 /* Every event from the screens core, as the engine's loop hands it to the router (0x08051c4c), before
- * it is queued. A node's queue holds 64 events and drops the rest silently: loading a project sends
- * far more than that in one go, so the queue alone can lose ours (USB In stayed OFF after power-on). */
+ * it is queued: the one place our settings arrive. Not from a node's queue, which holds 64 events and
+ * drops the rest silently: loading a project sends far more than that in one go. */
 void rt_route(const struct event *e)
 {
     struct rt_state *s = state();
@@ -468,8 +457,8 @@ void rt_route(const struct event *e)
  * At 0x0805de32, in place of "bl 0x080654c8". */
 int rt_usb_start(unsigned mode)
 {
+    ((struct rt_state *)RT_STATE)->magic = 0;           /* the RAM outlives a restart; what it says doesn't */
     struct rt_state *s = state();
-    s->midi_want = s->midi_off = s->midi_known = 0;     /* the state's RAM outlives a reset */
     int r = usb_start(mode);
     USB_DCTL |= DCTL_SDIS;            /* ms after it connected; a computer waits 100 for a steady connection */
     s->held_at = ms_tick();

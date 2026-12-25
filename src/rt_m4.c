@@ -131,20 +131,22 @@ void rt_global_defaults(void *set, unsigned id, int value)
     set_add(set, ID_USB_MIDI, 1);
 }
 
-static int cue_mono(void)
+/* A setting's value; 0 if the channel hasn't got it. */
+static int setting(uint16_t ch, uint16_t id)
 {
-    const uint16_t ch = CH_MAIN, id = ID_CUE_MODE;
     int v = 0;
     get_setting(SETTINGS, &ch, &id, &v);
-    return v != 0;
+    return v;
+}
+
+static int cue_mono(void)
+{
+    return setting(CH_MAIN, ID_CUE_MODE) != 0;
 }
 
 static int out2_mono(void)
 {
-    const uint16_t ch = CH_MAIN, id = ID_OUT2_MODE;
-    int v = 0;
-    get_setting(SETTINGS, &ch, &id, &v);
-    return v == 0;                                /* OUT 2 Mode: 0 Mono, 1 Stereo */
+    return setting(CH_MAIN, ID_OUT2_MODE) == 0;   /* OUT 2 Mode: 0 Mono, 1 Stereo */
 }
 
 /* A button's "off" (its vtable +0x2c: 1 hides it), as the page's setup turns OUT3 off in Stereo. */
@@ -215,10 +217,8 @@ void rt_select_button(uint8_t *page, unsigned index)
 
 static void arrow_from(uint8_t *fader, unsigned arrow, uint16_t ch, uint16_t id, int shown)
 {
-    int v = 0;
-    get_setting(SETTINGS, &ch, &id, &v);
     arrow_range(fader, arrow, -60.f, 0.f);
-    arrow_set(fader, arrow, (float)v / 1000.f * 60.f - 60.f, shown);
+    arrow_set(fader, arrow, (float)setting(ch, id) / 1000.f * 60.f - 60.f, shown);
 }
 
 /* In the strip refresh, right after the loop that sets arrows 0-4, in place of "mov.w sb, #0": sets
@@ -315,10 +315,7 @@ int rt_knob_event(uint8_t *knob, const uint16_t *ev)
         id = id == ID_USB ? ID_OUT3 : ID_USB;
     else
         return r;
-    uint16_t ch = *(uint16_t *)(knob + KNOB_CHANNEL);
-    int v = 0;
-    get_setting(SETTINGS, &ch, &id, &v);
-    knob_show(knob, id, v, 1);
+    knob_show(knob, id, setting(*(uint16_t *)(knob + KNOB_CHANNEL), id), 1);
     return r;
 }
 
@@ -346,12 +343,9 @@ TRACK_ID_HOOK(rt_track_out3_r2, rt_track_out3_id, r2, "r0, r1, r3, r4")
  * The USB In track plays the USB return in stereo whatever its Source says, so its meter is stereo. */
 unsigned rt_meter_mono(unsigned mono, unsigned track)
 {
-    const uint16_t ch = CH_MAIN, id = ID_USB_IN;
-    int v = 0;
     if (!mono)
         return 0;
-    get_setting(SETTINGS, &ch, &id, &v);
-    return v > 0 && (unsigned)v == track + 1 ? 0u : mono;
+    return (unsigned)setting(CH_MAIN, ID_USB_IN) == track + 1 ? 0u : mono;
 }
 
 /* MIXER page, at 0x0812cea0, in place of "bl 0x0812db82" (r0 the strip, r1 mono, r4 -> the track). */
@@ -395,9 +389,7 @@ __attribute__((naked)) void rt_meter_track_hook(void)
 
 static int chan_count(void)
 {
-    const uint16_t ch = CH_MAIN, id = ID_CHAN_COUNT;
-    int v = 0;
-    get_setting(SETTINGS, &ch, &id, &v);
+    int v = setting(CH_MAIN, ID_CHAN_COUNT);
     return v >= 1 && v <= 12 ? v : 12;
 }
 
@@ -439,11 +431,8 @@ int rt_def_max(unsigned id)
 int rt_rec_source(void *set, unsigned id)
 {
     int v = set_value(set, id);
-    const uint16_t ch = CH_MAIN, uid = ID_USB_IN;
-    int usb = 0;
     unsigned off = (unsigned)set - ((unsigned)SETTINGS + 0xc08u);
     if (id != ID_SOURCE || off >= 12u * 0x30u || off % 0x30u)
         return v;
-    get_setting(SETTINGS, &ch, &uid, &usb);
-    return usb > 0 && (unsigned)usb == off / 0x30u + 1u ? 1 : v;
+    return (unsigned)setting(CH_MAIN, ID_USB_IN) == off / 0x30u + 1u ? 1 : v;
 }
